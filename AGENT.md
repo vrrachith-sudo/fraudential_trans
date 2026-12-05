@@ -14,11 +14,18 @@
 
 1. **Zero-PII boundary to the AI provider.** Raw Gmail addresses and UPI IDs are NEVER sent to any AI API (Groq or Gemini). `/stream-ai-report` accepts only `masked_id`, `risk_score`, and triggered rule flags. The Privacy Shield strips identity fields before any AI payload is built.
 2. **Deterministic identity mapping.** A Gmail is normalized via `strip().lower()` and mapped to exactly one `fake_account_no` (`ACC-XXXX-XXXX`). Duplicate Gmails reuse the same account forever — no duplicate accounts.
-3. **Deterministic 0–100 scoring.** Score = sum of fixed rule weights:
-   - Value Spike: `amount >= 10 * avg_spend` → +35
-   - Network Layering: `downstream_hops >= 4` → +35
-   - Receiver Reputation: `receiver_age_days < 7 OR past_flags > 0` → +30
-   - Decision gate: `risk_score <= 40` → APPROVED (funds deducted, Gemini bypassed); `> 40` → BLOCKED (no deduction, Gemini stream triggered).
+3. **Deterministic 0–100 scoring over live features.** Every feature is computed
+   from stored ledger rows at scan time — rolling `avg_spend`, real account age
+   (from `created_at`), live BLOCKED counts (`account_flags`, `receiver_flags`),
+   receiver reputation (first-seen/txn history per UPI), hourly velocity, and
+   balance exposure. Fixed rule weights:
+   - VALUE_SPIKE: `amount >= 10 × live avg_spend` → +35
+   - NETWORK_LAYERING: `downstream_hops >= 4` → +35
+   - RECEIVER_REPUTATION: `receiver_age_days < 7` OR `receiver_flags > 0` OR `account_flags >= 8` → +30
+   - BALANCE_EXPOSURE: `amount > 50% of live balance` → +15
+   - VELOCITY_ANOMALY: `>=3 transactions in last hour` → +10
+   - Decision gate: `risk_score <= 40` → APPROVED instantly (funds deducted atomically, AI bypassed); `> 40` → BLOCKED (no deduction, account `past_flags` +1, AI forensic stream triggered). Account `risk_status` → FLAGGED at ≥5 past flags.
+   - New accounts are seeded with a deterministic ~20–28 txn UPI history (seeded by gmail hash) so features are real data from the first scan.
 4. **Atomic ledger writes.** All balance updates + `avg_spend` rolling updates + transaction inserts happen inside `BEGIN IMMEDIATE` SQLite transactions so concurrent clicks cannot corrupt state.
 5. **Firebase is an optional mirror.** Firestore sync uses deterministic doc IDs (`sha256(normalized_gmail)`) for exact-match reads/writes. If credentials are absent, an in-memory fallback keeps local runs working — nothing ever hard-fails on missing Firebase config.
 6. **Secrets stay server-side.** Local: `GEMINI_API_KEY`, `GROQ_API_KEY`, `NVIDIA_API_KEY`, `FIREBASE_*` in `.env`. Production: same keys as **Netlify environment variables** (Site settings → Environment variables), incl. `FIREBASE_SERVICE_ACCOUNT_JSON`. Never exposed to the browser bundle.
