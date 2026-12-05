@@ -115,12 +115,20 @@ only since serverless functions have no persistent disk).
 
 ### Netlify environment variables (Site settings → Environment variables)
 
-| Variable | Required | Purpose |
+| Variable | Required | Value |
 |---|---|---|
-| `FIREBASE_SERVICE_ACCOUNT_JSON` | for persistence | Full Firebase Admin SDK service-account JSON (single line). Without it functions use an in-memory fallback (data resets per cold start). |
+| `FIREBASE_API_KEY` | for persistence | `AIzaSy...` — Firebase web config (public by design, protected by Security Rules) |
+| `FIREBASE_PROJECT_ID` | for persistence | `cleancredit-live` |
+| `FIREBASE_APP_ID` | for persistence | `1:962355896597:web:f39dcd3c2b6ccd9790091c` |
+| `FIREBASE_AUTH_DOMAIN` | optional | `cleancredit-live.firebaseapp.com` (auto-derived if omitted) |
+| `FIREBASE_SERVICE_ACCOUNT_JSON` | optional alternative | Full Admin SDK service-account JSON — preferred if you have it |
 | `NVIDIA_API_KEY` | one AI key recommended | Free credits — build.nvidia.com |
 | `GROQ_API_KEY` | optional | Free tier — console.groq.com |
 | `GEMINI_API_KEY` | optional | Free tier — aistudio.google.com |
+
+Firestore is live on project **`cleancredit-live`** (DB `asia-south2`, Spark free
+tier, rules deployed via `firebase.json`/`firestore.rules` — open read/write for
+the prototype; tighten before real use).
 
 AI cascade order: **NVIDIA → Groq → Gemini → offline fallback**, each trying its
 candidate models best-first. The frontend auto-detects `*.netlify.app` and uses
