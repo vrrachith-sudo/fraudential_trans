@@ -13,22 +13,59 @@ exports.handler = async (event) => {
   const amount = parseFloat(body.amount);
   if (!isFinite(amount) || amount <= 0) return L.json(400, { ok: false, error: 'amount_must_be_positive' });
 
+  const receiverUpi = (body.receiver_upi || '').trim();
+  const accountId = L.accountIdOf(account);
+
+  // ── Live feature computation — nothing hardcoded ──
+  const now = Date.now();
+  const accountAgeDays = Math.max(0, Math.floor((now - (account.created_at || now)) / 86400));
+  const accountFlags = await L.blockedCount(accountId, account.uid);
+  const txnsLastHour = await L.txnsSince(accountId, account.uid, now - 3600000);
+
+  let receiverAgeDays, receiverFlags = 0, receiverTxns = 0;
+  if (receiverUpi) {
+    const rs = await L.receiverStats(receiverUpi);
+    if (rs) {
+      receiverAgeDays = Math.max(0, Math.floor((now - rs.first_seen) / 86400));
+      receiverFlags = rs.blocked;
+      receiverTxns = rs.txn_count;
+    } else {
+      receiverAgeDays = L.pseudoReceiverAgeDays(receiverUpi);
+    }
+  } else {
+    receiverAgeDays = 365;
+  }
+
   const avgSpend = parseFloat(body.avg_spend ?? account.avg_spend);
   const hops = parseInt(body.downstream_hops ?? account.downstream_hops, 10);
-  const receiverAge = parseInt(body.receiver_age_days ?? account.account_age_days, 10);
-  const pastFlags = parseInt(body.past_flags ?? account.past_flags, 10);
-  const receiverUpi = (body.receiver_upi || '').trim();
+  const pastFlags = Math.max(parseInt(body.past_flags ?? 0, 10) || 0, accountFlags);
+  if ('receiver_age_days' in body) receiverAgeDays = parseInt(body.receiver_age_days, 10);
 
-  const { score, flags, rules } = L.evaluate(amount, avgSpend, hops, receiverAge, pastFlags);
+  const features = {
+    amount,
+    avg_spend: +avgSpend.toFixed(2),
+    balance: +(account.balance || 0).toFixed ? +(+account.balance).toFixed(2) : account.balance,
+    downstream_hops: hops,
+    account_age_days: accountAgeDays,
+    account_flags: accountFlags,
+    past_flags: pastFlags,
+    receiver_age_days: receiverAgeDays,
+    receiver_flags: receiverFlags,
+    receiver_txns: receiverTxns,
+    txns_last_hour: txnsLastHour,
+  };
+
+  const { score, flags, rules } = L.evaluate(features);
   const status = score <= L.THRESHOLD ? 'APPROVED' : 'BLOCKED';
   const maskedId = L.genMaskedId(account.uid);
-  const accountId = L.accountIdOf(account);
 
   const txn = {
     masked_id: maskedId, uid: account.uid, account_id: accountId,
     sender_account_no: account.uid, receiver_upi: receiverUpi,
     amount, risk_score: score, status, flags,
-    avg_spend_used: avgSpend, hops_used: hops,
+    avg_spend_used: features.avg_spend, hops_used: hops,
+    receiver_age_days: receiverAgeDays, receiver_flags: receiverFlags,
+    account_flags: accountFlags, txns_last_hour: txnsLastHour,
   };
 
   if (status === 'APPROVED') {
@@ -41,7 +78,7 @@ exports.handler = async (event) => {
   const recent = await L.recentTransactions(accountId, account.uid, 8);
   return L.json(200, {
     ok: true, masked_id: maskedId, status, risk_score: score, flags,
-    rules: rules.map(([code, desc, points]) => ({ code, desc, points })),
+    rules, features,
     ai_bypassed: status === 'APPROVED',
     sender: { gmail: account.gmail, uid: account.uid, fake_account_no: account.uid, sim_upi: L.accountPayload(account).sim_upi },
     receiver_upi: receiverUpi, amount,

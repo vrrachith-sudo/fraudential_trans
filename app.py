@@ -61,27 +61,36 @@ def ai_provider() -> str:
     chain = ai_chain()
     return chain[0] if chain else "offline"
 
-RULES = [
-    ("VALUE_SPIKE", "+35: amount >= 10x avg_spend", 35),
-    ("NETWORK_LAYERING", "+35: downstream_hops >= 4", 35),
-    ("RECEIVER_REPUTATION", "+30: receiver_age_days < 7 OR past_flags > 0", 30),
+# Deterministic rule-based scorer — every feature is computed live from the
+# ledger (rolling avg_spend, real account age, live blocked counts, receiver
+# history, hourly velocity, balance exposure). Weights are fixed and explainable.
+RULE_DEFS = [
+    ("VALUE_SPIKE", "amount >= 10x live avg_spend", 35,
+     lambda f: f["amount"] >= 10 * f["avg_spend"]),
+    ("NETWORK_LAYERING", "downstream_hops >= 4", 35,
+     lambda f: f["downstream_hops"] >= 4),
+    ("RECEIVER_REPUTATION", "receiver age < 7d OR receiver flags OR repeat-offender account (>=8 blocks)", 30,
+     lambda f: f["receiver_age_days"] < 7 or f["receiver_flags"] > 0 or f["account_flags"] >= 8),
+    ("BALANCE_EXPOSURE", "amount > 50% of live balance", 15,
+     lambda f: f["balance"] > 0 and f["amount"] > 0.5 * f["balance"]),
+    ("VELOCITY_ANOMALY", ">=3 transactions in the last hour", 10,
+     lambda f: f["txns_last_hour"] >= 3),
 ]
 
 
-def evaluate_rules(amount: float, avg_spend: float, hops: int, receiver_age_days: int, past_flags: int):
-    """Deterministic 0-100 scoring. Returns (score, triggered_flags)."""
+def evaluate_rules(f: dict):
+    """Deterministic 0-100 scoring over live-computed features.
+    Returns (score, triggered_flag_codes, rules_meta)."""
     score = 0
     flags = []
-    if amount >= 10 * avg_spend:
-        score += 35
-        flags.append("VALUE_SPIKE")
-    if hops >= 4:
-        score += 35
-        flags.append("NETWORK_LAYERING")
-    if receiver_age_days < 7 or past_flags > 0:
-        score += 30
-        flags.append("RECEIVER_REPUTATION")
-    return min(score, 100), flags
+    rules_meta = []
+    for code, desc, pts, test in RULE_DEFS:
+        hit = bool(test(f))
+        if hit:
+            score += pts
+            flags.append(code)
+        rules_meta.append({"code": code, "desc": desc, "points": pts, "triggered": hit})
+    return min(score, 100), flags, rules_meta
 
 
 def _gen_masked_id() -> str:
@@ -98,6 +107,7 @@ def _account_payload(account: dict, backend: str = None) -> dict:
         "downstream_hops": account["downstream_hops"],
         "account_age_days": account["account_age_days"],
         "past_flags": account["past_flags"],
+        "risk_status": "FLAGGED" if account["past_flags"] >= 5 else "ACTIVE",
         "sync_backend": backend or firebase_sync.backend_status(),
     }
 
@@ -128,10 +138,16 @@ def account_init():
         account = db.get_or_create_account(gmail)
     except ValueError as e:
         return jsonify({"ok": False, "error": str(e)}), 400
+    # Brand-new account → seed a deterministic UPI transaction history so all
+    # risk features (avg_spend, past_flags, receiver reputation) are live data.
+    seeded = 0
+    if db.txn_count(account["id"]) == 0:
+        seeded = db.seed_history(account["id"], account["gmail"], account["fake_account_no"])
     sync = firebase_sync.sync_account(account)
-    fresh = db.get_account(account["id"])  # reload post-sync
+    fresh = db.get_account(account["id"])  # reload post-seed/sync
     return jsonify({
         "ok": True,
+        "seeded_transactions": seeded,
         "account": _account_payload(fresh, sync["backend"]),
         "recent_transactions": db.get_recent_transactions(fresh["id"]),
     })
@@ -154,14 +170,49 @@ def scan_transaction():
     if amount <= 0:
         return jsonify({"ok": False, "error": "amount_must_be_positive"}), 400
 
-    # Simulation metadata may override account profile for demo scenarios.
-    avg_spend = float(data.get("avg_spend", account["avg_spend"]))
-    hops = int(data.get("downstream_hops", account["downstream_hops"]))
-    receiver_age = int(data.get("receiver_age_days", account["account_age_days"]))
-    past_flags = int(data.get("past_flags", account["past_flags"]))
     receiver_upi = (data.get("receiver_upi") or "").strip()
 
-    risk_score, flags = evaluate_rules(amount, avg_spend, hops, receiver_age, past_flags)
+    # ── Live feature computation (nothing hardcoded) ──
+    # avg_spend & balance: rolling values maintained atomically by the ledger.
+    # account_age_days: real age from created_at. past_flags: live BLOCKED count.
+    # receiver reputation: derived from actual prior transactions to this UPI;
+    # unseen receivers get a deterministic pseudo-age (stable per receiver).
+    account_age_days = max(0, int((time.time() - account["created_at"]) / 86400))
+    account_flags = db.blocked_count(account["id"])
+    txns_last_hour = db.txns_since(account["id"], time.time() - 3600)
+    recv = db.receiver_stats(receiver_upi) if receiver_upi else None
+    if recv:
+        receiver_age_days = max(0, int((time.time() - recv["first_seen"]) / 86400))
+        receiver_flags = recv["blocked"]
+        receiver_txns = recv["txn_count"]
+    else:
+        receiver_age_days = db.pseudo_receiver_age_days(receiver_upi) if receiver_upi else 365
+        receiver_flags = 0
+        receiver_txns = 0
+
+    # Simulation drawer values may override profile defaults, but live ledger
+    # signals (flags, age, velocity) always win — they can't be spoofed away.
+    avg_spend = float(data.get("avg_spend", account["avg_spend"]))
+    hops = int(data.get("downstream_hops", account["downstream_hops"]))
+    past_flags = max(int(data.get("past_flags", 0)), account_flags)
+    if "receiver_age_days" in data:
+        receiver_age_days = int(data["receiver_age_days"])
+
+    features = {
+        "amount": amount,
+        "avg_spend": round(avg_spend, 2),
+        "balance": round(account["balance"], 2),
+        "downstream_hops": hops,
+        "account_age_days": account_age_days,
+        "account_flags": account_flags,
+        "past_flags": past_flags,
+        "receiver_age_days": receiver_age_days,
+        "receiver_flags": receiver_flags,
+        "receiver_txns": receiver_txns,
+        "txns_last_hour": txns_last_hour,
+    }
+
+    risk_score, flags, rules_meta = evaluate_rules(features)
     status = "APPROVED" if risk_score <= DECISION_THRESHOLD else "BLOCKED"
     masked_id = _gen_masked_id()
 
@@ -186,7 +237,8 @@ def scan_transaction():
         "status": status,
         "risk_score": risk_score,
         "flags": flags,
-        "rules": [{"code": c, "desc": d, "points": p} for c, d, p in RULES],
+        "rules": rules_meta,
+        "features": features,
         "ai_bypassed": status == "APPROVED",
         "sender": {
             "gmail": account["gmail"],

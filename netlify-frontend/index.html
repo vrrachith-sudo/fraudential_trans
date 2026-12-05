@@ -92,6 +92,7 @@
         </div>
       </div>
       <div id="rules" class="mt-3 space-y-1 text-[11px]"></div>
+      <div id="liveFeatures" class="mt-3 grid grid-cols-3 gap-1.5 text-[10px]"></div>
     </div>
 
     <div class="card overflow-hidden">
@@ -166,7 +167,9 @@ async function pay(){
   $('privacy').innerHTML=`Raw: <span class="text-rose-500">${account.gmail} → ${res.receiver_upi}</span><br>↓ stripped → <span class="text-emerald-600 font-semibold">${res.masked_id}</span>`;
   $('score').textContent=s;$('score').className='text-4xl font-extrabold '+(bad?'text-rose-500':'text-emerald-600');
   $('bar').style.width=s+'%';$('bar').className='h-full rounded-full transition-all duration-700 '+(bad?'bg-rose-500':'bg-emerald-500');
-  $('rules').innerHTML=res.rules.map(r=>`<div class="flex justify-between rounded-lg px-2 py-1 ${res.flags.includes(r.code)?'bg-amber-50 text-amber-700':'text-slate-400'}"><span class="font-semibold">${r.code}</span><span class="font-mono">${res.flags.includes(r.code)?'+'+r.points:'—'}</span></div>`).join('');
+  $('rules').innerHTML=res.rules.map(r=>`<div class="flex justify-between rounded-lg px-2 py-1 ${r.triggered?'bg-amber-50 text-amber-700':'text-slate-400'}"><span class="font-semibold">${r.code}</span><span class="font-mono">${r.triggered?'+'+r.points:'—'}</span></div>`).join('');
+  const f=res.features||{};
+  $('liveFeatures').innerHTML=[['avg_spend','₹'+(f.avg_spend??'—')],['balance','₹'+((f.balance??0)/1000).toFixed(1)+'k'],['acct_age',(f.account_age_days??'—')+'d'],['acct_flags',f.account_flags??0],['recv_age',(f.receiver_age_days??'—')+'d'],['recv_txns',f.receiver_txns??0],['txns/hr',f.txns_last_hour??0],['hops',f.downstream_hops??'—'],['recv_flags',f.receiver_flags??0]].map(([k,v])=>`<div class="bg-slate-50 rounded-lg px-2 py-1.5"><p class="text-slate-400">${k}</p><p class="mono font-semibold text-slate-700">${v}</p></div>`).join('');
   ledger(res.recent_transactions);
   if(bad){lastBlocked=res;$('ovr').classList.remove('hidden');stream(res)}else{$('ovr').classList.add('hidden');$('term').textContent='// approved — AI bypassed';lastBlocked=null}
 }

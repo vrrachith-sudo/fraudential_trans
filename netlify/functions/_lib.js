@@ -139,11 +139,14 @@ function genMaskedId(uid) {
 }
 
 function newAccount(norm, hash) {
+  // deterministic age 90-360d so created_at matches the seeded history span
+  const h = parseInt(hash.slice(0, 8), 16);
+  const ageDays = 90 + (h % 271);
   return {
     gmail_hash: hash, gmail: norm, uid: genUid(),
     balance: 100000, avg_spend: 1200, downstream_hops: 1,
-    account_age_days: 180, past_flags: 0, tx_count: 0,
-    created_at: Date.now(),
+    account_age_days: ageDays, past_flags: 0, tx_count: 0,
+    created_at: Date.now() - ageDays * 86400 * 1000,
   };
 }
 
@@ -214,7 +217,7 @@ async function recordApproved(accountId, txn, amount) {
   if (!store) {
     const acc = await getAccountById(accountId);
     Object.assign(acc, apply(acc));
-    _mem.txns.set(txn.masked_id, { ...txn, account_id: accountId, created_at: Date.now() });
+    _mem.txns.set(txn.masked_id, { ...txn, account_id: accountId, created_at: txn.created_at || Date.now() });
     return;
   }
   const docId = txnDocId();
@@ -222,14 +225,21 @@ async function recordApproved(accountId, txn, amount) {
     const snap = await t.get(`accounts/${accountId}`);
     if (!snap.exists) throw new Error('account_not_found');
     t.update(`accounts/${accountId}`, apply(snap.data()));
-    t.set(`transactions/${docId}`, { ...txn, account_id: accountId, created_at: Date.now() });
+    t.set(`transactions/${docId}`, { ...txn, account_id: accountId, created_at: txn.created_at || Date.now() });
   });
 }
 
 async function recordBlocked(accountId, txn) {
   const store = await getStore();
-  if (!store) { _mem.txns.set(txn.masked_id, { ...txn, account_id: accountId, created_at: Date.now() }); return; }
-  await store.addDoc('transactions', { ...txn, account_id: accountId, created_at: Date.now() });
+  const doc = { ...txn, account_id: accountId, created_at: txn.created_at || Date.now() };
+  if (!store) { _mem.txns.set(txn.masked_id, doc); return; }
+  // increment live past_flags + insert txn atomically
+  await store.runTx(async (t) => {
+    const snap = await t.get(`accounts/${accountId}`);
+    if (snap.exists) t.update(`accounts/${accountId}`, { past_flags: (snap.data().past_flags || 0) + 1, updated_at: Date.now() });
+    const id = txnDocId();
+    t.set(`transactions/${id}`, doc);
+  });
 }
 
 async function recentTransactions(accountId, uid, limit = 15) {
@@ -295,20 +305,141 @@ async function overrideTxn(maskedId) {
   return { ok: true, masked_id: maskedId, status: 'OVERRIDDEN' };
 }
 
-// ── Deterministic rule engine (mirrors app.py) ──
-const RULES = [
-  ['VALUE_SPIKE', '+35: amount >= 10x avg_spend', 35],
-  ['NETWORK_LAYERING', '+35: downstream_hops >= 4', 35],
-  ['RECEIVER_REPUTATION', '+30: receiver_age_days < 7 OR past_flags > 0', 30],
+// ── Live feature queries (computed from stored transactions) ──
+async function accountTxns(uid, limit = 500) {
+  const store = await getStore();
+  if (!store) return [..._mem.txns.values()].filter(t => t.uid === uid).slice(0, limit);
+  return store.queryDocs('transactions', [['uid', '==', uid]], null, limit);
+}
+
+async function blockedCount(accountId, uid) {
+  const txns = await accountTxns(uid);
+  return txns.filter(t => t.status === 'BLOCKED').length;
+}
+
+async function txnsSince(accountId, uid, sinceTs) {
+  const txns = await accountTxns(uid);
+  return txns.filter(t => (t.created_at || 0) >= sinceTs).length;
+}
+
+async function receiverStats(receiverUpi) {
+  if (!receiverUpi) return null;
+  const store = await getStore();
+  let docs;
+  if (!store) {
+    docs = [..._mem.txns.values()].filter(t => t.receiver_upi === receiverUpi || t.receiver_identifier === receiverUpi);
+  } else {
+    docs = await store.queryDocs('transactions', [['receiver_upi', '==', receiverUpi]], null, 200);
+  }
+  if (!docs.length) return null;
+  const times = docs.map(d => d.created_at || 0);
+  return {
+    first_seen: Math.min(...times),
+    txn_count: docs.length,
+    blocked: docs.filter(d => d.status === 'BLOCKED').length,
+  };
+}
+
+function pseudoReceiverAgeDays(receiverUpi) {
+  // deterministic stand-in age for unseen receivers — stable per receiver
+  const h = parseInt(sha256(receiverUpi || '').slice(0, 8), 16);
+  return 30 + (h % 330);
+}
+
+// ── UPI history simulation ──
+// Seeds a deterministic synthetic transaction history for a brand-new account so
+// every live feature is computed from real stored rows. Same gmail → same
+// history shape (seeded PRNG).
+const SEED_RECEIVERS = [
+  "udupi.store@okaxis", "croma.retail@okicici", "swiggy.instamart@ybl",
+  "amazon.in@oksbi", "irctc.trains@okhdfcbank", "phonepe.merchant@pty",
+  "netflix@pyms", "spotify@pyms", "uber.rides@okaxis", "zomato.food@ybl",
+];
+const SEED_RISKY_RECEIVERS = [
+  "prize.claim99@ybl", "crypto.doubler@wzrd", "kyc.update@micros",
+  "lottery.win@paytm", "refund.agent@oksbi",
+];
+
+function mulberry32(seed) {
+  return function () {
+    seed |= 0; seed = (seed + 0x6D2B79F5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+async function txnCount(accountId, uid) {
+  return (await accountTxns(uid, 500)).length;
+}
+
+async function seedHistory(account, accountId) {
+  // Generate & persist ~20-28 backdated transactions (>1h old). Returns count.
+  const rng = mulberry32(parseInt(sha256(account.gmail).slice(0, 8), 16));
+  const rand = (a, b) => a + (b - a) * rng();
+  const randint = (a, b) => Math.floor(rand(a, b + 1));
+  const choice = (arr) => arr[Math.floor(rng() * arr.length)];
+  const triangular = (a, b, c) => {
+    const u = rng();
+    const fc = (c - a) / (b - a);
+    return u < fc ? a + Math.sqrt(u * (b - a) * (c - a)) : b - Math.sqrt((1 - u) * (b - a) * (b - c));
+  };
+
+  const now = Date.now();
+  const span = Math.max(30, account.account_age_days || 180) * 86400 * 1000;
+  const n = randint(20, 28);
+  let written = 0;
+
+  for (let i = 0; i < n; i++) {
+    const ts = now - rand(3700000, span);
+    const risky = rng() < 0.06;
+    let receiver, amount, status, score, flags;
+    if (risky) {
+      receiver = choice(SEED_RISKY_RECEIVERS);
+      amount = +rand(8000, 60000).toFixed(2);
+      status = 'BLOCKED';
+      score = choice([70, 85, 100]);
+      flags = ['VALUE_SPIKE', 'NETWORK_LAYERING', 'RECEIVER_REPUTATION'].slice(0, randint(1, 3));
+    } else {
+      receiver = choice(SEED_RECEIVERS);
+      amount = +triangular(100, 3200, 700).toFixed(2);
+      if (rng() < 0.04) amount = +rand(8000, 12000).toFixed(2);
+      status = 'APPROVED';
+      score = randint(0, 38);
+      flags = [];
+    }
+    const txn = {
+      masked_id: 'TX_' + crypto.randomBytes(2).toString('hex').toUpperCase(),
+      uid: account.uid, account_id: accountId, sender_account_no: account.uid,
+      receiver_upi: receiver, amount, risk_score: score, status, flags,
+      created_at: ts,
+    };
+    if (status === 'APPROVED') await recordApproved(accountId, txn, amount);
+    else await recordBlocked(accountId, txn);
+    written++;
+  }
+  return written;
+}
+
+// ── Deterministic rule-based scorer — live features only ──
+const RULE_DEFS = [
+  ['VALUE_SPIKE', 'amount >= 10x live avg_spend', 35, (f) => f.amount >= 10 * f.avg_spend],
+  ['NETWORK_LAYERING', 'downstream_hops >= 4', 35, (f) => f.downstream_hops >= 4],
+  ['RECEIVER_REPUTATION', 'receiver age < 7d OR receiver flags OR repeat-offender account (>=8 blocks)', 30,
+    (f) => f.receiver_age_days < 7 || f.receiver_flags > 0 || f.account_flags >= 8],
+  ['BALANCE_EXPOSURE', 'amount > 50% of live balance', 15, (f) => f.balance > 0 && f.amount > 0.5 * f.balance],
+  ['VELOCITY_ANOMALY', '>=3 transactions in the last hour', 10, (f) => f.txns_last_hour >= 3],
 ];
 const THRESHOLD = 40;
 
-function evaluate(amount, avgSpend, hops, receiverAge, pastFlags) {
-  let score = 0; const flags = [];
-  if (amount >= 10 * avgSpend) { score += 35; flags.push('VALUE_SPIKE'); }
-  if (hops >= 4) { score += 35; flags.push('NETWORK_LAYERING'); }
-  if (receiverAge < 7 || pastFlags > 0) { score += 30; flags.push('RECEIVER_REPUTATION'); }
-  return { score: Math.min(score, 100), flags, rules: RULES };
+function evaluate(f) {
+  let score = 0; const flags = []; const rules = [];
+  for (const [code, desc, points, test] of RULE_DEFS) {
+    const hit = !!test(f);
+    if (hit) { score += points; flags.push(code); }
+    rules.push({ code, desc, points, triggered: hit });
+  }
+  return { score: Math.min(score, 100), flags, rules };
 }
 
 // ── AI provider cascade: NVIDIA → Groq → Gemini → offline ──
@@ -407,7 +538,9 @@ function accountPayload(a, backend) {
     balance: +(+a.balance).toFixed(2),
     avg_spend: +(+a.avg_spend).toFixed(2),
     downstream_hops: a.downstream_hops, account_age_days: a.account_age_days,
-    past_flags: a.past_flags, sync_backend: backend,
+    past_flags: a.past_flags,
+    risk_status: (a.past_flags || 0) >= 5 ? 'FLAGGED' : 'ACTIVE',
+    sync_backend: backend,
   };
 }
 
@@ -424,6 +557,8 @@ module.exports = {
   getStore, storeMode, sha256, normGmail, envKey, genUid, genMaskedId,
   getOrCreateAccount, findAccount, getAccountById, accountIdOf,
   recordApproved, recordBlocked, recentTransactions,
-  getTxnByMasked, overrideTxn, evaluate, RULES, THRESHOLD,
+  getTxnByMasked, overrideTxn, evaluate, RULES: RULE_DEFS, THRESHOLD,
+  blockedCount, txnsSince, receiverStats, pseudoReceiverAgeDays,
+  txnCount, seedHistory, accountTxns,
   generateReport, json, accountPayload,
 };
