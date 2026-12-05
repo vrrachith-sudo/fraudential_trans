@@ -1,0 +1,10 @@
+rules_version = '2';
+// Prototype rules — open read/write so serverless functions can persist data
+// without auth. Tighten before any real production use (require auth / App Check).
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if true;
+    }
+  }
+}

@@ -46,8 +46,8 @@ exports.handler = async (event) => {
     sender: { gmail: account.gmail, uid: account.uid, fake_account_no: account.uid, sim_upi: L.accountPayload(account).sim_upi },
     receiver_upi: receiverUpi, amount,
     eval_time_ms: Date.now() - t0,
-    account: L.accountPayload(fresh || account, L.getDb() ? 'firestore' : 'memory-fallback'),
+    account: L.accountPayload(fresh || account, L.storeMode()),
     recent_transactions: recent,
-    sync_backend: L.getDb() ? 'firestore' : 'memory-fallback',
+    sync_backend: L.storeMode(),
   });
 };

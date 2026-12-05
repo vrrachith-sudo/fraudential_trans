@@ -2,30 +2,120 @@
 // Firestore is the system of record in production (SQLite is local-dev only).
 // AI provider cascade: NVIDIA → Groq → Gemini → deterministic offline fallback.
 // All AI calls happen server-side; keys live in Netlify env vars, never in the browser.
+//
+// Firestore access modes (auto-detected):
+//   1. FIREBASE_SERVICE_ACCOUNT_JSON set → firebase-admin (preferred, server-side)
+//   2. FIREBASE_API_KEY + FIREBASE_PROJECT_ID + FIREBASE_APP_ID set →
+//      Firebase Web SDK (client SDK works fine in Node; protected by Security Rules)
+//   3. neither → in-memory fallback (data resets on cold start)
 
 const crypto = require('crypto');
 
-// ── Firestore (lazy init; graceful in-memory fallback if unconfigured) ──
-let _db = null;
-let _fbTried = false;
+// ── Store abstraction ──
+let _store = null;
+let _storeTried = false;
 const _mem = { accounts: new Map(), txns: new Map() }; // gmailHash -> account, maskedId -> txn
 
-function getDb() {
-  if (_db || _fbTried) return _db;
-  _fbTried = true;
+function envKey(name) {
+  const v = (process.env[name] || '').trim();
+  return v.startsWith('your_') ? '' : v;
+}
+
+// Minimal unified Firestore interface over admin SDK / web SDK.
+async function getStore() {
+  if (_store || _storeTried) return _store;
+  _storeTried = true;
+
+  const saJson = envKey('FIREBASE_SERVICE_ACCOUNT_JSON');
+  const apiKey = envKey('FIREBASE_API_KEY');
+  const projectId = envKey('FIREBASE_PROJECT_ID');
+  const appId = envKey('FIREBASE_APP_ID');
+
   try {
-    const sa = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
-    if (!sa) return null;
-    const admin = require('firebase-admin');
-    if (!admin.apps.length) {
-      admin.initializeApp({ credential: admin.credential.cert(JSON.parse(sa)) });
+    if (saJson) {
+      const admin = require('firebase-admin');
+      if (!admin.apps.length) {
+        admin.initializeApp({ credential: admin.credential.cert(JSON.parse(saJson)) });
+      }
+      const adb = admin.firestore();
+      _store = {
+        mode: 'admin',
+        async getDoc(path) {
+          const s = await adb.doc(path).get();
+          return { exists: s.exists, id: s.id, data: () => s.data() };
+        },
+        async setDoc(path, data) { await adb.doc(path).set(data); },
+        async addDoc(col, data) { return (await adb.collection(col).add(data)).id; },
+        async queryDocs(col, wheres = [], order = null, lim = 50) {
+          let q = adb.collection(col);
+          for (const [f, op, v] of wheres) q = q.where(f, op, v);
+          if (order) q = q.orderBy(order.field, order.dir || 'desc');
+          q = q.limit(lim);
+          const snap = await q.get();
+          return snap.docs.map(d => ({ id: d.id, ...d.data() }));
+        },
+        async runTx(fn) {
+          await adb.runTransaction(async (t) => {
+            await fn({
+              get: (p) => t.get(adb.doc(p)).then(s => ({ exists: s.exists, data: () => s.data() })),
+              set: (p, d) => t.set(adb.doc(p), d),
+              update: (p, d) => t.update(adb.doc(p), d),
+            });
+          });
+        },
+      };
+      return _store;
     }
-    _db = admin.firestore();
-    return _db;
+
+    if (apiKey && projectId && appId) {
+      const { initializeApp, getApps, getApp } = await import('firebase/app');
+      const fs = await import('firebase/firestore');
+      const app = getApps().length ? getApp() : initializeApp({
+        apiKey, projectId, appId,
+        authDomain: envKey('FIREBASE_AUTH_DOMAIN') || `${projectId}.firebaseapp.com`,
+      });
+      const fdb = fs.getFirestore(app);
+      const norm = (s) => ({ exists: s.exists(), id: s.id, data: () => s.data() });
+      _store = {
+        mode: 'client',
+        async getDoc(path) {
+          const seg = path.split('/');
+          const ref = seg.length === 1 ? fs.doc(fdb, seg[0]) : fs.doc(fdb, ...seg);
+          return norm(await fs.getDoc(ref));
+        },
+        async setDoc(path, data) {
+          const seg = path.split('/');
+          await fs.setDoc(fs.doc(fdb, ...seg), data);
+        },
+        async addDoc(col, data) {
+          const ref = await fs.addDoc(fs.collection(fdb, col), data);
+          return ref.id;
+        },
+        async queryDocs(col, wheres = [], order = null, lim = 50) {
+          const cons = [fs.collection(fdb, col)];
+          for (const [f, op, v] of wheres) cons.push(fs.where(f, op, v));
+          if (order) cons.push(fs.orderBy(order.field, order.dir || 'desc'));
+          cons.push(fs.limit(lim));
+          const snap = await fs.getDocs(fs.query(...cons));
+          return snap.docs.map(d => ({ id: d.id, ...d.data() }));
+        },
+        async runTx(fn) {
+          await fs.runTransaction(fdb, async (t) => {
+            await fn({
+              get: async (p) => norm(await t.get(fs.doc(fdb, ...p.split('/')))),
+              set: (p, d) => t.set(fs.doc(fdb, ...p.split('/')), d),
+              update: (p, d) => t.update(fs.doc(fdb, ...p.split('/')), d),
+            });
+          });
+        },
+      };
+      return _store;
+    }
   } catch (e) {
     console.error('[firebase] init failed:', e.message);
-    return null;
+    _store = null;
   }
+  return null;
 }
 
 function sha256(s) {
@@ -36,11 +126,6 @@ function normGmail(g) {
   return (g || '').trim().toLowerCase();
 }
 
-function envKey(name) {
-  const v = (process.env[name] || '').trim();
-  return v.startsWith('your_') ? '' : v;
-}
-
 // ── Identity: deterministic Gmail → UID (FG-XXXX-XXXX) ──
 function genUid() {
   return `FG-${crypto.randomInt(1000, 9999)}-${crypto.randomInt(1000, 9999)}`;
@@ -49,8 +134,17 @@ function genUid() {
 // Transaction masked id: globally unique AND derived from the account UID
 // (longer than the UID, embeds its numeric tail for traceability).
 function genMaskedId(uid) {
-  const tail = uid.replace(/\D/g, '').slice(-4) || '0000';
+  const tail = (uid.match(/\d/g) || []).join('').slice(-4) || '0000';
   return `TX-${tail}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+}
+
+function newAccount(norm, hash) {
+  return {
+    gmail_hash: hash, gmail: norm, uid: genUid(),
+    balance: 100000, avg_spend: 1200, downstream_hops: 1,
+    account_age_days: 180, past_flags: 0, tx_count: 0,
+    created_at: Date.now(),
+  };
 }
 
 // ── Account store ──
@@ -58,156 +152,145 @@ async function getOrCreateAccount(gmail) {
   const norm = normGmail(gmail);
   if (!norm || !norm.includes('@')) throw new Error('A valid Gmail address is required.');
   const hash = sha256(norm);
-  const db = getDb();
+  const store = await getStore();
 
-  if (!db) {
+  if (!store) {
     let acc = _mem.accounts.get(hash);
     if (!acc) {
-      acc = {
-        gmail_hash: hash, gmail: norm, uid: genUid(),
-        balance: 100000, avg_spend: 1200, downstream_hops: 1,
-        account_age_days: 180, past_flags: 0, tx_count: 0,
-        created_at: Date.now(),
-      };
+      acc = { id: hash, ...newAccount(norm, hash) };
       _mem.accounts.set(hash, acc);
     }
     return acc;
   }
 
-  const ref = db.collection('accounts').doc(hash);
-  const snap = await ref.get();
+  const path = `accounts/${hash}`;
+  const snap = await store.getDoc(path);
   if (snap.exists) return { id: snap.id, ...snap.data() };
 
-  const acc = {
-    gmail_hash: hash, gmail: norm, uid: genUid(),
-    balance: 100000, avg_spend: 1200, downstream_hops: 1,
-    account_age_days: 180, past_flags: 0, tx_count: 0,
-    created_at: Date.now(),
-  };
-  await ref.set(acc);
+  const acc = newAccount(norm, hash);
+  await store.setDoc(path, acc);
   return { id: hash, ...acc };
 }
 
 async function findAccount(identifier) {
   const ident = (identifier || '').trim();
   const norm = normGmail(ident);
-  const db = getDb();
-  if (!db) {
+  const store = await getStore();
+  if (!store) {
     for (const acc of _mem.accounts.values()) {
       if (acc.gmail === norm || acc.uid === ident.toUpperCase()) return acc;
     }
     return null;
   }
-  // try gmail hash first, then uid lookup
-  let snap = await db.collection('accounts').doc(sha256(norm)).get();
+  const snap = await store.getDoc(`accounts/${sha256(norm)}`);
   if (snap.exists) return { id: snap.id, ...snap.data() };
-  const q = await db.collection('accounts').where('uid', '==', ident.toUpperCase()).limit(1).get();
-  if (!q.empty) { const d = q.docs[0]; return { id: d.id, ...d.data() }; }
-  return null;
+  const q = await store.queryDocs('accounts', [['uid', '==', ident.toUpperCase()]], null, 1);
+  return q.length ? { id: q[0].id ?? q[0].gmail_hash, ...q[0] } : null;
 }
 
 async function getAccountById(id) {
-  const db = getDb();
-  if (!db) return [..._mem.accounts.values()].find(a => a.gmail_hash === id) || null;
-  const snap = await db.collection('accounts').doc(id).get();
+  const store = await getStore();
+  if (!store) return [..._mem.accounts.values()].find(a => (a.id || a.gmail_hash) === id) || null;
+  const snap = await store.getDoc(`accounts/${id}`);
   return snap.exists ? { id: snap.id, ...snap.data() } : null;
 }
 
 // ── Transaction store ──
-async function addTransaction(txn) {
-  const db = getDb();
-  if (!db) { _mem.txns.set(txn.masked_id, txn); return txn.masked_id; }
-  const ref = db.collection('transactions').doc();
-  await ref.set({ ...txn, created_at: Date.now() });
-  return ref.id;
+function txnDocId() {
+  // client SDK: doc(collection) auto-id isn't exposed via our wrapper, so use random id
+  return crypto.randomUUID();
 }
 
-// Atomic-ish balance update + txn insert for APPROVED payments.
 async function recordApproved(accountId, txn, amount) {
-  const db = getDb();
-  if (!db) {
-    const acc = await getAccountById(accountId);
+  const store = await getStore();
+  const apply = (acc) => {
     const n = acc.tx_count || 0;
-    acc.balance = +(acc.balance - amount).toFixed(2);
-    acc.avg_spend = +(((acc.avg_spend * n) + amount) / (n + 1)).toFixed(2);
-    acc.tx_count = n + 1;
-    _mem.txns.set(txn.masked_id, { ...txn, created_at: Date.now() });
-    return;
-  }
-  const acctRef = db.collection('accounts').doc(accountId);
-  const txnRef = db.collection('transactions').doc();
-  await db.runTransaction(async (t) => {
-    const snap = await t.get(acctRef);
-    const acc = snap.data();
-    const n = acc.tx_count || 0;
-    t.update(acctRef, {
+    return {
       balance: +(acc.balance - amount).toFixed(2),
       avg_spend: +(((acc.avg_spend * n) + amount) / (n + 1)).toFixed(2),
-      tx_count: n + 1,
-      updated_at: Date.now(),
-    });
-    t.set(txnRef, { ...txn, created_at: Date.now() });
+      tx_count: n + 1, updated_at: Date.now(),
+    };
+  };
+  if (!store) {
+    const acc = await getAccountById(accountId);
+    Object.assign(acc, apply(acc));
+    _mem.txns.set(txn.masked_id, { ...txn, account_id: accountId, created_at: Date.now() });
+    return;
+  }
+  const docId = txnDocId();
+  await store.runTx(async (t) => {
+    const snap = await t.get(`accounts/${accountId}`);
+    if (!snap.exists) throw new Error('account_not_found');
+    t.update(`accounts/${accountId}`, apply(snap.data()));
+    t.set(`transactions/${docId}`, { ...txn, account_id: accountId, created_at: Date.now() });
   });
 }
 
 async function recordBlocked(accountId, txn) {
-  const db = getDb();
-  if (!db) { _mem.txns.set(txn.masked_id, { ...txn, created_at: Date.now() }); return; }
-  await db.collection('transactions').add({ ...txn, account_id: accountId, created_at: Date.now() });
+  const store = await getStore();
+  if (!store) { _mem.txns.set(txn.masked_id, { ...txn, account_id: accountId, created_at: Date.now() }); return; }
+  await store.addDoc('transactions', { ...txn, account_id: accountId, created_at: Date.now() });
 }
 
 async function recentTransactions(accountId, uid, limit = 15) {
-  const db = getDb();
   const shape = (d) => ({
     masked_id: d.masked_id, receiver_identifier: d.receiver_upi || d.receiver_identifier,
     amount: d.amount, risk_score: d.risk_score, status: d.status,
     triggered_rules: d.flags || d.triggered_rules || [], created_at: d.created_at,
   });
-  if (!db) {
+  const store = await getStore();
+  if (!store) {
     return [..._mem.txns.values()]
       .filter(t => t.account_id === accountId || t.uid === uid)
       .sort((a, b) => b.created_at - a.created_at).slice(0, limit).map(shape);
   }
-  const q = await db.collection('transactions')
-    .where('uid', '==', uid).orderBy('created_at', 'desc').limit(limit).get();
-  return q.docs.map(d => shape(d.data()));
+  // no orderBy → avoids needing a composite index; sort in memory (per-account sets are small)
+  const docs = await store.queryDocs('transactions', [['uid', '==', uid]], null, 200);
+  return docs
+    .sort((a, b) => (b.created_at || 0) - (a.created_at || 0))
+    .slice(0, limit)
+    .map(shape);
 }
 
 async function getTxnByMasked(maskedId) {
-  const db = getDb();
-  if (!db) return _mem.txns.get(maskedId) || null;
-  const q = await db.collection('transactions').where('masked_id', '==', maskedId).limit(1).get();
-  return q.empty ? null : q.docs[0].data();
+  const store = await getStore();
+  if (!store) return _mem.txns.get(maskedId) || null;
+  const docs = await store.queryDocs('transactions', [['masked_id', '==', maskedId]], null, 1);
+  return docs.length ? docs[0] : null;
 }
 
 async function overrideTxn(maskedId) {
-  const db = getDb();
+  const store = await getStore();
   const txn = await getTxnByMasked(maskedId);
   if (!txn) return { ok: false, error: 'transaction_not_found' };
   if (txn.status !== 'BLOCKED') return { ok: false, error: `cannot_override_${String(txn.status).toLowerCase()}` };
 
-  if (!db) {
-    txn.status = 'OVERRIDDEN';
-    const acc = await getAccountById(txn.account_id);
-    const n = acc.tx_count || 0;
-    acc.balance = +(acc.balance - txn.amount).toFixed(2);
-    acc.avg_spend = +(((acc.avg_spend * n) + txn.amount) / (n + 1)).toFixed(2);
-    acc.tx_count = n + 1;
-    return { ok: true, masked_id: maskedId, status: 'OVERRIDDEN' };
+  // locate the txn doc id for update
+  let txnDocPath = null;
+  if (store) {
+    const docs = await store.queryDocs('transactions', [['masked_id', '==', maskedId]], null, 1);
+    txnDocPath = docs.length ? `transactions/${docs[0].id}` : null;
   }
-  const acctRef = db.collection('accounts').doc(txn.account_id);
-  const q = await db.collection('transactions').where('masked_id', '==', maskedId).limit(1).get();
-  const txnRef = q.docs[0].ref;
-  await db.runTransaction(async (t) => {
-    const snap = await t.get(acctRef);
-    const acc = snap.data();
+
+  const applyDebit = (acc) => {
     const n = acc.tx_count || 0;
-    t.update(acctRef, {
+    return {
       balance: +(acc.balance - txn.amount).toFixed(2),
       avg_spend: +(((acc.avg_spend * n) + txn.amount) / (n + 1)).toFixed(2),
       tx_count: n + 1, updated_at: Date.now(),
-    });
-    t.update(txnRef, { status: 'OVERRIDDEN' });
+    };
+  };
+
+  if (!store) {
+    txn.status = 'OVERRIDDEN';
+    const acc = await getAccountById(txn.account_id);
+    if (acc) Object.assign(acc, applyDebit(acc));
+    return { ok: true, masked_id: maskedId, status: 'OVERRIDDEN' };
+  }
+  await store.runTx(async (t) => {
+    const snap = await t.get(`accounts/${txn.account_id}`);
+    if (snap.exists) t.update(`accounts/${txn.account_id}`, applyDebit(snap.data()));
+    if (txnDocPath) t.update(txnDocPath, { status: 'OVERRIDDEN' });
   });
   return { ok: true, masked_id: maskedId, status: 'OVERRIDDEN' };
 }
@@ -298,12 +381,12 @@ async function tryGemini(models, apiKey, prompt) {
 async function generateReport(maskedId, score, flags) {
   const prompt = buildPrompt(maskedId, score, flags);
   const chain = [
-    ['nvidia', () => envKey('NVIDIA_API_KEY') && tryOpenAICompat(NVIDIA_URL, NVIDIA_MODELS, envKey('NVIDIA_API_KEY'), 'nvidia', prompt)],
-    ['groq', () => envKey('GROQ_API_KEY') && tryOpenAICompat(GROQ_URL, GROQ_MODELS, envKey('GROQ_API_KEY'), 'groq', prompt)],
-    ['gemini', () => envKey('GEMINI_API_KEY') && tryGemini(GEMINI_MODELS, envKey('GEMINI_API_KEY'), prompt)],
+    ['nvidia', 'NVIDIA_API_KEY', () => tryOpenAICompat(NVIDIA_URL, NVIDIA_MODELS, envKey('NVIDIA_API_KEY'), 'nvidia', prompt)],
+    ['groq', 'GROQ_API_KEY', () => tryOpenAICompat(GROQ_URL, GROQ_MODELS, envKey('GROQ_API_KEY'), 'groq', prompt)],
+    ['gemini', 'GEMINI_API_KEY', () => tryGemini(GEMINI_MODELS, envKey('GEMINI_API_KEY'), prompt)],
   ];
-  for (const [name, fn] of chain) {
-    if (!envKey({ nvidia: 'NVIDIA_API_KEY', groq: 'GROQ_API_KEY', gemini: 'GEMINI_API_KEY' }[name])) continue;
+  for (const [name, keyVar, fn] of chain) {
+    if (!envKey(keyVar)) continue;
     const res = await fn();
     if (res) return res;
     console.warn(`[cascade] ${name} exhausted — failing over`);
@@ -317,10 +400,11 @@ function json(statusCode, body) {
 }
 
 function accountPayload(a, backend) {
+  const digits = (a.uid.match(/\d/g) || []).join('').slice(-8);
   return {
     gmail: a.gmail, uid: a.uid, fake_account_no: a.uid, // uid aliases fake_account_no for UI compat
-    sim_upi: `acc${(a.uid.match(/\d/g) || []).join('').slice(-8)}@simupi`,
-    balance: +(a.balance || 0).toFixed ? +(+a.balance).toFixed(2) : a.balance,
+    sim_upi: `acc${digits}@simupi`,
+    balance: +(+a.balance).toFixed(2),
     avg_spend: +(+a.avg_spend).toFixed(2),
     downstream_hops: a.downstream_hops, account_age_days: a.account_age_days,
     past_flags: a.past_flags, sync_backend: backend,
@@ -329,10 +413,17 @@ function accountPayload(a, backend) {
 
 function accountIdOf(a) { return a.id || a.gmail_hash; }
 
+function storeMode() {
+  // cheap sync hint for status text; actual store resolves lazily
+  if (envKey('FIREBASE_SERVICE_ACCOUNT_JSON')) return 'firestore-admin';
+  if (envKey('FIREBASE_API_KEY') && envKey('FIREBASE_PROJECT_ID') && envKey('FIREBASE_APP_ID')) return 'firestore';
+  return 'memory-fallback';
+}
+
 module.exports = {
-  getDb, sha256, normGmail, envKey, genUid, genMaskedId,
+  getStore, storeMode, sha256, normGmail, envKey, genUid, genMaskedId,
   getOrCreateAccount, findAccount, getAccountById, accountIdOf,
-  addTransaction, recordApproved, recordBlocked, recentTransactions,
+  recordApproved, recordBlocked, recentTransactions,
   getTxnByMasked, overrideTxn, evaluate, RULES, THRESHOLD,
   generateReport, json, accountPayload,
 };

@@ -3,3 +3,8 @@ __pycache__/
 *.pyc
 .env
 fraudguard.db
+
+# Node / Netlify functions
+node_modules/
+firebase-debug.log
+firestore-debug.log
