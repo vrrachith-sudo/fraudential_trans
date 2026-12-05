@@ -1,0 +1,545 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>FraudGuard AI — Fraud Detection Middleware</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+  :root { --ink:#0f172a; }
+  body { background:#f6f7f9; color:var(--ink); font-family:'Inter',system-ui,sans-serif; -webkit-font-smoothing:antialiased; }
+  .mono { font-family:'JetBrains Mono',ui-monospace,monospace; }
+  .card { background:#fff; border:1px solid #e6e8ec; border-radius:16px; box-shadow:0 1px 2px rgba(15,23,42,.04), 0 8px 24px -12px rgba(15,23,42,.08); }
+  .nav-blur { backdrop-filter:blur(12px); background:rgba(255,255,255,.85); }
+  .cursor-blink::after { content:'▌'; animation:blink 1s steps(1) infinite; color:#10b981; }
+  @keyframes blink { 50% {opacity:0;} }
+  .pulse-dot { animation:pulse 1.6s ease-in-out infinite; }
+  @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.35} }
+  .stage { transition:all .25s ease; }
+  .stage-done { border-color:#c7d2fe !important; background:#eef2ff !important; color:#4338ca !important; }
+  .stage-active { border-color:#10b981 !important; background:#ecfdf5 !important; color:#047857 !important; }
+  .scroll-thin::-webkit-scrollbar{width:6px} .scroll-thin::-webkit-scrollbar-thumb{background:#d4d8de;border-radius:3px}
+  pre.term { white-space:pre-wrap; word-break:break-word; font-family:'JetBrains Mono',monospace; }
+  input[type=number]::-webkit-inner-spin-button{opacity:.4}
+  .field { width:100%; background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:.6rem .8rem; font-size:.875rem; outline:none; transition:border-color .15s, box-shadow .15s; }
+  .field:focus { border-color:#10b981; box-shadow:0 0 0 3px rgba(16,185,129,.12); background:#fff; }
+  .label { display:block; font-size:.7rem; font-weight:600; letter-spacing:.06em; text-transform:uppercase; color:#94a3b8; margin-bottom:.35rem; }
+</style>
+</head>
+<body class="min-h-screen">
+
+<!-- ══════════ NAV ══════════ -->
+<nav class="sticky top-0 z-30 nav-blur border-b border-slate-200/80">
+  <div class="max-w-[1440px] mx-auto px-6 h-16 flex items-center gap-6">
+    <div class="flex items-center gap-3">
+      <div class="w-9 h-9 rounded-xl bg-slate-900 flex items-center justify-center">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#34d399" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
+      </div>
+      <div>
+        <p class="font-bold text-slate-900 leading-tight text-[15px]">FraudGuard <span class="text-emerald-600">AI</span></p>
+        <p class="text-[10px] text-slate-400 tracking-widest uppercase">Transaction Risk Middleware</p>
+      </div>
+    </div>
+    <div class="flex-1"></div>
+    <div id="accountChip" class="hidden md:flex items-center gap-4 text-xs">
+      <div class="text-right">
+        <p class="text-slate-400 text-[10px] uppercase tracking-wider">Account</p>
+        <p id="chipAcc" class="mono font-semibold text-slate-800"></p>
+      </div>
+      <div class="w-px h-8 bg-slate-200"></div>
+      <div class="text-right">
+        <p class="text-slate-400 text-[10px] uppercase tracking-wider">UPI Handle</p>
+        <p id="chipUpi" class="mono text-slate-600"></p>
+      </div>
+      <div class="w-px h-8 bg-slate-200"></div>
+      <div class="text-right">
+        <p class="text-slate-400 text-[10px] uppercase tracking-wider">Balance</p>
+        <p id="chipBal" class="font-bold text-slate-900"></p>
+      </div>
+      <div class="w-px h-8 bg-slate-200"></div>
+      <span id="chipSync" class="px-2.5 py-1 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-500"></span>
+    </div>
+  </div>
+</nav>
+
+<div class="max-w-[1440px] mx-auto px-6 py-6">
+
+  <!-- ══════════ DEMO PRESETS ══════════ -->
+  <div class="card px-5 py-4 mb-6 flex flex-wrap items-center gap-3">
+    <div class="flex items-center gap-2 mr-1">
+      <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
+      <span class="text-xs font-semibold text-slate-500 uppercase tracking-wider">Scenario Presets</span>
+    </div>
+    <button onclick="runPreset(0)" class="group flex items-center gap-2 text-xs px-3.5 py-2 rounded-lg border border-slate-200 bg-white hover:border-emerald-300 hover:bg-emerald-50/50 transition text-slate-600">
+      <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> Normal UPI · ₹250
+      <span class="text-slate-400 group-hover:text-emerald-600">→ score 0</span>
+    </button>
+    <button onclick="runPreset(1)" class="group flex items-center gap-2 text-xs px-3.5 py-2 rounded-lg border border-slate-200 bg-white hover:border-amber-300 hover:bg-amber-50/50 transition text-slate-600">
+      <span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span> Big Purchase · ₹15,000
+      <span class="text-slate-400 group-hover:text-amber-600">→ score 35</span>
+    </button>
+    <button onclick="runPreset(2)" class="group flex items-center gap-2 text-xs px-3.5 py-2 rounded-lg border border-slate-200 bg-white hover:border-rose-300 hover:bg-rose-50/50 transition text-slate-600">
+      <span class="w-1.5 h-1.5 rounded-full bg-rose-500"></span> Mule Scam · ₹45,000
+      <span class="text-slate-400 group-hover:text-rose-600">→ score 100</span>
+    </button>
+    <div class="flex-1"></div>
+    <div class="flex items-center gap-2 text-xs text-slate-400">
+      <span class="w-1.5 h-1.5 rounded-full bg-slate-300"></span>
+      Sender identity: <span id="gmailEcho" class="mono text-slate-500">—</span>
+    </div>
+  </div>
+
+  <div class="grid grid-cols-1 xl:grid-cols-12 gap-6">
+
+    <!-- ══════════ LEFT: PAYMENT COMPOSER ══════════ -->
+    <div class="xl:col-span-5 space-y-6">
+
+      <!-- Identity -->
+      <div class="card p-5">
+        <div class="flex items-center justify-between mb-4">
+          <h2 class="text-sm font-bold text-slate-900">Account Identity</h2>
+          <span class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">Deterministic Gmail → Account</span>
+        </div>
+        <div class="flex gap-2">
+          <input id="gmailInput" type="email" placeholder="customer@gmail.com" class="field flex-1">
+          <button onclick="initAccount()" class="px-4 py-2 rounded-lg bg-slate-900 text-white text-sm font-semibold hover:bg-slate-700 transition whitespace-nowrap">Resolve</button>
+        </div>
+        <p class="text-[11px] text-slate-400 mt-2">Same normalized Gmail always maps to the same simulated account — no duplicates.</p>
+      </div>
+
+      <!-- Payment composer -->
+      <div class="card p-5">
+        <div class="flex items-center justify-between mb-4">
+          <h2 class="text-sm font-bold text-slate-900">Payment Composer</h2>
+          <span class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">UPI Simulator</span>
+        </div>
+
+        <div id="payForm" class="space-y-4">
+          <div>
+            <label class="label">Sender</label>
+            <div class="field flex items-center justify-between bg-slate-50">
+              <span id="senderLabel" class="mono text-sm text-slate-500">— resolve an account first —</span>
+              <span id="senderBal" class="text-sm font-bold text-slate-800"></span>
+            </div>
+          </div>
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="label">Receiver UPI ID</label>
+              <input id="receiverUpi" type="text" placeholder="name@okaxis" class="field mono">
+            </div>
+            <div>
+              <label class="label">Amount (₹)</label>
+              <input id="amount" type="number" min="1" value="250" class="field">
+            </div>
+          </div>
+
+          <details class="group border border-slate-200 rounded-xl overflow-hidden">
+            <summary class="px-4 py-3 text-xs font-semibold text-slate-500 cursor-pointer select-none hover:bg-slate-50 flex items-center justify-between">
+              Simulated Bank Metadata
+              <svg class="w-3.5 h-3.5 transition-transform group-open:rotate-180" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg>
+            </summary>
+            <div class="grid grid-cols-2 gap-3 px-4 pb-4">
+              <div><label class="label">Avg Spend ₹</label><input id="mAvg" type="number" value="1200" class="field"></div>
+              <div><label class="label">Downstream Hops</label><input id="mHops" type="number" value="1" class="field"></div>
+              <div><label class="label">Receiver Age (days)</label><input id="mAge" type="number" value="400" class="field"></div>
+              <div><label class="label">Past Flags</label><input id="mFlags" type="number" value="0" class="field"></div>
+            </div>
+          </details>
+
+          <button id="payBtn" onclick="pay()" class="w-full py-3 rounded-xl bg-slate-900 text-white font-semibold text-sm hover:bg-slate-700 active:scale-[.99] transition disabled:opacity-40">
+            Authorize Payment
+          </button>
+          <div class="flex items-center gap-2 text-[11px] text-slate-400">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+            End-to-end scan before funds move · raw IDs stripped before AI sees anything
+          </div>
+        </div>
+
+        <!-- Result banner -->
+        <div id="resultBanner" class="hidden mt-4 rounded-xl border p-4">
+          <div class="flex items-start gap-3">
+            <div id="resultIcon" class="w-10 h-10 rounded-full flex items-center justify-center shrink-0 text-lg font-bold"></div>
+            <div class="flex-1">
+              <p id="resultTitle" class="font-bold text-sm"></p>
+              <p id="resultSub" class="text-xs text-slate-500 mt-0.5"></p>
+              <p id="resultMeta" class="mono text-[11px] text-slate-400 mt-1.5"></p>
+            </div>
+          </div>
+        </div>
+        <p id="payStatus" class="text-center text-xs text-rose-500 h-4 mt-2"></p>
+      </div>
+
+      <!-- Recent activity mini -->
+      <div class="card p-5">
+        <h2 class="text-sm font-bold text-slate-900 mb-3">Recent Activity</h2>
+        <div id="miniLedger" class="space-y-2 text-xs">
+          <p class="text-slate-400">No transactions yet</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- ══════════ RIGHT: MIDDLEWARE CONSOLE ══════════ -->
+    <div class="xl:col-span-7 space-y-6">
+
+      <!-- Pipeline stepper -->
+      <div class="card p-5">
+        <div class="flex items-center justify-between mb-4">
+          <h2 class="text-sm font-bold text-slate-900">Detection Pipeline</h2>
+          <span id="evalTime" class="mono text-[11px] text-slate-400"></span>
+        </div>
+        <div class="grid grid-cols-4 gap-0">
+          <div id="st1" class="stage border border-slate-200 rounded-l-xl py-3 text-center text-[11px] font-semibold text-slate-400 bg-slate-50">Identity<br>Resolve</div>
+          <div class="w-px bg-slate-200"></div>
+          <div id="st2" class="stage border-y border-slate-200 py-3 text-center text-[11px] font-semibold text-slate-400 bg-slate-50">Privacy<br>Shield</div>
+          <div class="w-px bg-slate-200"></div>
+          <div id="st3" class="stage border-y border-slate-200 py-3 text-center text-[11px] font-semibold text-slate-400 bg-slate-50">Rule<br>Engine</div>
+          <div class="w-px bg-slate-200"></div>
+          <div id="st4" class="stage border border-slate-200 rounded-r-xl py-3 text-center text-[11px] font-semibold text-slate-400 bg-slate-50">Decision<br>Gate</div>
+        </div>
+      </div>
+
+      <!-- Risk + rules -->
+      <div class="grid md:grid-cols-2 gap-6">
+        <div class="card p-5">
+          <div class="flex items-center justify-between mb-4">
+            <h2 class="text-sm font-bold text-slate-900">Risk Assessment</h2>
+            <span class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">Threshold 40</span>
+          </div>
+          <div class="flex items-center gap-5">
+            <div class="relative w-28 h-28 shrink-0">
+              <svg viewBox="0 0 100 100" class="w-full h-full -rotate-90">
+                <circle cx="50" cy="50" r="42" fill="none" stroke="#eef0f3" stroke-width="9"/>
+                <circle id="scoreArc" cx="50" cy="50" r="42" fill="none" stroke="#10b981" stroke-width="9"
+                  stroke-linecap="round" stroke-dasharray="264" stroke-dashoffset="264"/>
+              </svg>
+              <div class="absolute inset-0 flex flex-col items-center justify-center">
+                <span id="scoreNum" class="text-3xl font-extrabold text-slate-900">0</span>
+                <span class="text-[9px] text-slate-400 font-semibold uppercase">/ 100</span>
+              </div>
+            </div>
+            <div class="flex-1 space-y-2.5">
+              <div class="flex items-center justify-between text-xs">
+                <span class="text-slate-500">Approve zone</span><span class="mono text-emerald-600 font-semibold">0 – 40</span>
+              </div>
+              <div class="flex items-center justify-between text-xs">
+                <span class="text-slate-500">Block zone</span><span class="mono text-rose-500 font-semibold">41 – 100</span>
+              </div>
+              <div id="decisionLabel" class="text-sm font-bold text-slate-400 pt-1">Awaiting scan</div>
+            </div>
+          </div>
+          <div id="ruleBreakdown" class="mt-4 pt-4 border-t border-slate-100 space-y-1.5 text-[11px]"></div>
+        </div>
+
+        <div class="card p-5">
+          <h2 class="text-sm font-bold text-slate-900 mb-1">Privacy Shield</h2>
+          <p class="text-[11px] text-slate-400 mb-4">Identity fields are stripped before any AI payload is built.</p>
+          <div class="space-y-2.5 text-xs">
+            <div class="flex gap-2">
+              <span class="w-16 shrink-0 text-slate-400 font-medium pt-0.5">Raw</span>
+              <span id="psRaw" class="mono text-rose-500 break-all">—</span>
+            </div>
+            <div class="flex gap-2">
+              <span class="w-16 shrink-0 text-slate-400 font-medium pt-0.5">Masked</span>
+              <span id="psMasked" class="mono text-emerald-600 font-semibold">—</span>
+            </div>
+            <div class="flex gap-2">
+              <span class="w-16 shrink-0 text-slate-400 font-medium pt-0.5">To AI</span>
+              <span class="mono text-slate-500">{ masked_id, risk_score, flags } only</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- AI report terminal -->
+      <div class="card overflow-hidden">
+        <div class="flex items-center justify-between px-5 py-3.5 border-b border-slate-100">
+          <div class="flex items-center gap-2.5">
+            <div class="flex gap-1.5">
+              <span class="w-2.5 h-2.5 rounded-full bg-slate-200"></span>
+              <span class="w-2.5 h-2.5 rounded-full bg-slate-200"></span>
+              <span class="w-2.5 h-2.5 rounded-full bg-slate-200"></span>
+            </div>
+            <h2 class="text-sm font-bold text-slate-900">Forensic Analyst Console</h2>
+            <span id="aiModel" class="text-[10px] mono px-2 py-0.5 rounded-md bg-slate-100 text-slate-500"></span>
+          </div>
+          <div class="flex items-center gap-2">
+            <span id="geminiStatus" class="text-[10px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-500 font-semibold">idle</span>
+            <button id="overrideBtn" onclick="overrideTx()" class="hidden text-[11px] px-3 py-1.5 rounded-lg bg-amber-100 text-amber-700 font-semibold hover:bg-amber-200 transition">
+              Manager Override
+            </button>
+          </div>
+        </div>
+        <pre id="gemTerm" class="term bg-slate-950 text-emerald-300/90 text-[12.5px] leading-relaxed p-5 h-64 overflow-y-auto scroll-thin cursor-blink">// awaiting a blocked transaction…</pre>
+        <div id="overrideMsg" class="px-5 py-2.5 text-[11px] text-slate-500 border-t border-slate-100"></div>
+      </div>
+
+      <!-- Ledger -->
+      <div class="card p-5">
+        <div class="flex items-center justify-between mb-3">
+          <h2 class="text-sm font-bold text-slate-900">Transaction Ledger</h2>
+          <span class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">SQLite + Firestore mirror</span>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-xs">
+            <thead>
+              <tr class="text-slate-400 text-left border-b border-slate-100">
+                <th class="py-2.5 pr-3 font-semibold uppercase tracking-wider text-[10px]">Masked ID</th>
+                <th class="py-2.5 pr-3 font-semibold uppercase tracking-wider text-[10px]">Receiver</th>
+                <th class="py-2.5 pr-3 font-semibold uppercase tracking-wider text-[10px] text-right">Amount</th>
+                <th class="py-2.5 pr-3 font-semibold uppercase tracking-wider text-[10px] text-right">Score</th>
+                <th class="py-2.5 pr-3 font-semibold uppercase tracking-wider text-[10px]">Flags</th>
+                <th class="py-2.5 font-semibold uppercase tracking-wider text-[10px]">Status</th>
+              </tr>
+            </thead>
+            <tbody id="ledgerBody"><tr><td colspan="6" class="py-6 text-center text-slate-400">No transactions yet</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<footer class="max-w-[1440px] mx-auto px-6 pb-8 pt-2 text-[11px] text-slate-400 flex items-center justify-between">
+  <span>FraudGuard AI · deterministic rule engine · zero-PII AI boundary</span>
+  <span id="footStatus" class="mono"></span>
+</footer>
+
+<script>
+const API = '';
+let currentAccount = null;
+let lastBlocked = null;
+
+const PRESETS = [
+  { receiver:'udupi.store@okaxis', amount:250,   avg:1200, hops:1, age:400, flags:0 },
+  { receiver:'croma.retail@okicici', amount:15000, avg:1200, hops:1, age:500, flags:0 },
+  { receiver:'prize.claim99@ybl',   amount:45000, avg:1200, hops:6, age:2,   flags:3 },
+];
+
+async function api(path, body){
+  const r = await fetch(API+path, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+  return r.json();
+}
+
+async function initAccount(){
+  const gmail = document.getElementById('gmailInput').value.trim() || 'demo.user@gmail.com';
+  const res = await api('/account/init', {gmail});
+  if(!res.ok){ document.getElementById('payStatus').textContent = res.error; return; }
+  currentAccount = res.account;
+  renderAccount(res.account, res.account.sync_backend);
+  renderLedger(res.recent_transactions);
+  renderMiniLedger(res.recent_transactions);
+  document.getElementById('gmailEcho').textContent = res.account.gmail;
+  setStage(1);
+}
+
+function renderAccount(a, backend){
+  document.getElementById('accountChip').classList.remove('hidden');
+  document.getElementById('chipAcc').textContent = a.fake_account_no;
+  document.getElementById('chipUpi').textContent = a.sim_upi;
+  document.getElementById('chipBal').textContent = '₹' + a.balance.toLocaleString('en-IN');
+  const chip = document.getElementById('chipSync');
+  const isFs = backend === 'firestore';
+  chip.textContent = isFs ? 'Firestore synced' : 'SQLite · local mirror';
+  chip.className = 'px-2.5 py-1 rounded-full text-[10px] font-semibold ' + (isFs ? 'bg-cyan-50 text-cyan-700' : 'bg-slate-100 text-slate-500');
+  document.getElementById('senderLabel').textContent = `${a.fake_account_no} · ${a.sim_upi}`;
+  document.getElementById('senderBal').textContent = '₹' + a.balance.toLocaleString('en-IN');
+}
+
+function setStage(n){
+  for(let i=1;i<=4;i++){
+    const el = document.getElementById('st'+i);
+    el.className = 'stage border py-3 text-center text-[11px] font-semibold transition ' +
+      (i<n ? 'stage-done border-slate-200' : i===n ? 'stage-active border-slate-200' : 'border-slate-200 text-slate-400 bg-slate-50');
+    if(i<n) el.style.color='#4338ca';
+    if(i===n && n<=4) el.style.color='#047857';
+    if(i>n){ el.style.color=''; }
+  }
+}
+
+async function pay(){
+  if(!currentAccount){ await initAccount(); if(!currentAccount) return; }
+  const amount = parseFloat(document.getElementById('amount').value);
+  const payload = {
+    sender_gmail: currentAccount.gmail,
+    receiver_upi: document.getElementById('receiverUpi').value.trim(),
+    amount,
+    avg_spend: parseFloat(document.getElementById('mAvg').value),
+    downstream_hops: parseInt(document.getElementById('mHops').value),
+    receiver_age_days: parseInt(document.getElementById('mAge').value),
+    past_flags: parseInt(document.getElementById('mFlags').value),
+  };
+  document.getElementById('payBtn').disabled = true;
+  document.getElementById('payStatus').textContent = '';
+  document.getElementById('resultBanner').classList.add('hidden');
+  setStage(2);
+  const res = await api('/scan-transaction', payload);
+  document.getElementById('payBtn').disabled = false;
+  if(!res.ok){ document.getElementById('payStatus').textContent = res.error; setStage(1); return; }
+  handleScanResult(res);
+}
+
+function handleScanResult(res){
+  setStage(4);
+  document.getElementById('evalTime').textContent = `evaluated in ${res.eval_time_ms}ms`;
+
+  // Privacy shield
+  document.getElementById('psRaw').textContent = res.sender.gmail + ' → ' + res.receiver_upi;
+  document.getElementById('psMasked').textContent = res.masked_id;
+
+  // Score meter
+  const score = res.risk_score, bad = score > 40;
+  document.getElementById('scoreNum').textContent = score;
+  document.getElementById('scoreNum').className = 'text-3xl font-extrabold ' + (bad?'text-rose-500':'text-emerald-600');
+  const arc = document.getElementById('scoreArc');
+  arc.style.strokeDashoffset = 264 - (264*score/100);
+  arc.style.stroke = bad ? '#f43f5e' : '#10b981';
+  document.getElementById('decisionLabel').innerHTML = bad
+    ? '<span class="text-rose-500 font-bold">BLOCKED</span><span class="block text-[11px] text-slate-400 font-normal mt-0.5">funds held · AI forensic review triggered</span>'
+    : '<span class="text-emerald-600 font-bold">APPROVED</span><span class="block text-[11px] text-slate-400 font-normal mt-0.5">funds transferred · AI layer bypassed</span>';
+
+  // Rule breakdown
+  document.getElementById('ruleBreakdown').innerHTML = res.rules.map(r=>
+    `<div class="flex justify-between rounded-lg px-2 py-1 ${res.flags.includes(r.code)?'bg-amber-50 text-amber-700':'text-slate-400'}">
+       <span class="font-semibold">${r.code}</span>
+       <span class="flex-1 px-2 text-slate-400 truncate">${r.desc}</span>
+       <span class="mono font-semibold">${res.flags.includes(r.code)?'+'+r.points:'—'}</span>
+     </div>`).join('');
+
+  // Result banner
+  const banner = document.getElementById('resultBanner');
+  const icon = document.getElementById('resultIcon');
+  banner.classList.remove('hidden');
+  if(res.status==='APPROVED'){
+    banner.className = 'mt-4 rounded-xl border border-emerald-200 bg-emerald-50/60 p-4';
+    icon.className='w-10 h-10 rounded-full flex items-center justify-center shrink-0 text-lg font-bold bg-emerald-500 text-white';
+    icon.textContent='✓';
+    document.getElementById('resultTitle').textContent='Payment Approved';
+    document.getElementById('resultTitle').className='font-bold text-sm text-emerald-700';
+    document.getElementById('resultSub').textContent=`₹${res.amount.toLocaleString('en-IN')} → ${res.receiver_upi} · score ${score}/100 within approve zone`;
+  } else {
+    banner.className = 'mt-4 rounded-xl border border-rose-200 bg-rose-50/60 p-4';
+    icon.className='w-10 h-10 rounded-full flex items-center justify-center shrink-0 text-lg font-bold bg-rose-500 text-white';
+    icon.textContent='✕';
+    document.getElementById('resultTitle').textContent='Transaction Blocked';
+    document.getElementById('resultTitle').className='font-bold text-sm text-rose-700';
+    document.getElementById('resultSub').textContent=`Risk score ${score}/100 exceeds threshold · forensic review in progress below`;
+  }
+  document.getElementById('resultMeta').textContent = `${res.masked_id} · ${res.eval_time_ms}ms · ${res.sync_backend}`;
+
+  renderAccount(res.account, res.sync_backend);
+  renderLedger(res.recent_transactions);
+  renderMiniLedger(res.recent_transactions);
+
+  if(res.status==='BLOCKED'){
+    lastBlocked = res;
+    streamGemini(res.masked_id, res.risk_score, res.flags);
+  } else {
+    lastBlocked = null;
+    document.getElementById('overrideBtn').classList.add('hidden');
+    document.getElementById('gemTerm').textContent = '// transaction approved — AI layer bypassed (score ≤ 40)';
+    document.getElementById('geminiStatus').textContent='bypassed';
+    document.getElementById('geminiStatus').className='text-[10px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-500 font-semibold';
+  }
+}
+
+async function streamGemini(maskedId, score, flags){
+  const term = document.getElementById('gemTerm');
+  const status = document.getElementById('geminiStatus');
+  term.textContent='';
+  term.scrollTop = 0;
+  status.textContent='streaming…';
+  status.className='text-[10px] px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 font-semibold pulse-dot';
+  document.getElementById('overrideBtn').classList.remove('hidden');
+  try{
+    const r = await fetch(API+'/stream-ai-report',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({masked_id:maskedId,risk_score:score,flags})});
+    const reader = r.body.getReader(); const dec = new TextDecoder(); let buf='';
+    while(true){
+      const {done,value} = await reader.read(); if(done) break;
+      buf += dec.decode(value,{stream:true});
+      const parts = buf.split('\n\n'); buf = parts.pop();
+      for(const p of parts){
+        const line = p.split('\n').find(l=>l.startsWith('data: '));
+        if(!line) continue;
+        const ev = JSON.parse(line.slice(6));
+        if(ev.type==='thought'){
+          term.textContent += `\n\x1b[2m› ${ev.text}\x1b[0m\n`;
+        } else if(ev.type==='answer'){
+          term.textContent += ev.text;
+        } else if(ev.type==='done'){
+          status.textContent='complete';
+          status.className='text-[10px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-500 font-semibold';
+        }
+        term.scrollTop = term.scrollHeight;
+      }
+    }
+  }catch(e){
+    term.textContent += '\n[stream error: '+e.message+']';
+    status.textContent='error';
+  }
+}
+
+async function overrideTx(){
+  if(!lastBlocked) return;
+  const res = await api('/override-transaction',{masked_id:lastBlocked.masked_id});
+  document.getElementById('overrideMsg').textContent = res.ok
+    ? `✓ ${res.masked_id} overridden — payment released to receiver`
+    : 'Override failed: '+(res.error||'');
+  if(res.ok){
+    document.getElementById('overrideBtn').classList.add('hidden');
+    const fresh = await api('/account/init',{gmail:currentAccount.gmail});
+    renderAccount(fresh.account,''); renderLedger(fresh.recent_transactions); renderMiniLedger(fresh.recent_transactions);
+  }
+}
+
+function renderLedger(txs){
+  const tb = document.getElementById('ledgerBody');
+  if(!txs || !txs.length){ tb.innerHTML='<tr><td colspan="6" class="py-6 text-center text-slate-400">No transactions yet</td></tr>'; return; }
+  const pill = s => s==='APPROVED' ? 'bg-emerald-50 text-emerald-700' : s==='BLOCKED' ? 'bg-rose-50 text-rose-600' : 'bg-amber-50 text-amber-700';
+  tb.innerHTML = txs.map(t=>`<tr class="border-b border-slate-50 hover:bg-slate-50/60 transition">
+    <td class="py-2.5 pr-3 mono font-medium text-slate-700">${t.masked_id}</td>
+    <td class="py-2.5 pr-3 text-slate-500 max-w-[140px] truncate">${t.receiver_identifier}</td>
+    <td class="py-2.5 pr-3 text-right font-semibold text-slate-800">₹${t.amount.toLocaleString('en-IN')}</td>
+    <td class="py-2.5 pr-3 text-right mono font-semibold ${t.risk_score>40?'text-rose-500':'text-emerald-600'}">${t.risk_score}</td>
+    <td class="py-2.5 pr-3 text-amber-600/80">${(t.triggered_rules||[]).join(', ')||'—'}</td>
+    <td class="py-2.5"><span class="px-2 py-0.5 rounded-md text-[10px] font-bold ${pill(t.status)}">${t.status}</span></td></tr>`).join('');
+}
+
+function renderMiniLedger(txs){
+  const el = document.getElementById('miniLedger');
+  const recent = (txs||[]).slice(0,4);
+  if(!recent.length){ el.innerHTML='<p class="text-slate-400">No transactions yet</p>'; return; }
+  el.innerHTML = recent.map(t=>`<div class="flex items-center justify-between py-1.5 border-b border-slate-50 last:border-0">
+    <span class="mono text-slate-500">${t.masked_id}</span>
+    <span class="text-slate-400">₹${t.amount.toLocaleString('en-IN')}</span>
+    <span class="text-[10px] font-bold ${t.status==='APPROVED'?'text-emerald-600':t.status==='BLOCKED'?'text-rose-500':'text-amber-600'}">${t.status}</span>
+  </div>`).join('');
+}
+
+async function runPreset(i){
+  const p = PRESETS[i];
+  document.getElementById('receiverUpi').value = p.receiver;
+  document.getElementById('amount').value = p.amount;
+  document.getElementById('mAvg').value = p.avg;
+  document.getElementById('mHops').value = p.hops;
+  document.getElementById('mAge').value = p.age;
+  document.getElementById('mFlags').value = p.flags;
+  document.getElementById('resultBanner').classList.add('hidden');
+  if(!currentAccount) await initAccount();
+  await pay();
+}
+
+window.addEventListener('DOMContentLoaded', async ()=>{
+  try{
+    const s = await (await fetch('/api/status')).json();
+    document.getElementById('aiModel').textContent = s.ai_model ? `${s.ai_provider} · ${s.ai_model}` : 'offline fallback';
+    document.getElementById('footStatus').textContent = `AI: ${s.ai_chain?.length ? s.ai_chain.join(' → ') : 'offline'} · store: ${s.firebase_backend}`;
+  }catch(e){}
+  document.getElementById('gmailInput').value='demo.user@gmail.com';
+  initAccount();
+});
+</script>
+</body>
+</html>
