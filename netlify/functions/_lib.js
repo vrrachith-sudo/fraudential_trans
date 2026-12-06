@@ -14,7 +14,9 @@ const crypto = require('crypto');
 // ── Store abstraction ──
 let _store = null;
 let _storeTried = false;
-const _mem = { accounts: new Map(), txns: new Map() }; // gmailHash -> account, maskedId -> txn
+const _mem = { accounts: new Map(), txns: new Map(), pool: new Map() }; // gmailHash -> account, maskedId -> txn, uid -> {gmail,claimed_at}
+const POOL_SIZE = 50;
+const INITIAL_BALANCE = 10000;
 
 function envKey(name) {
   const v = (process.env[name] || '').trim();
@@ -126,9 +128,69 @@ function normGmail(g) {
   return (g || '').trim().toLowerCase();
 }
 
-// ── Identity: deterministic Gmail → UID (FG-XXXX-XXXX) ──
+// ── Identity: deterministic Gmail → UID claimed from a 50-UID pool ──
 function genUid() {
-  return `FG-${crypto.randomInt(1000, 9999)}-${crypto.randomInt(1000, 9999)}`;
+  const alpha = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+  const seg = () => Array.from({ length: 4 }, () => alpha[crypto.randomInt(alpha.length)]).join('');
+  return `FG-${seg()}-${seg()}`;
+}
+
+async function ensurePool(store) {
+  if (!store) {
+    while (_mem.pool.size < POOL_SIZE) _mem.pool.set(genUid(), { gmail: null, claimed_at: null });
+    return;
+  }
+  const docs = await store.queryDocs('uid_pool', [], null, POOL_SIZE + 10);
+  if (docs.length >= POOL_SIZE) return;
+  for (let i = docs.length; i < POOL_SIZE; i++) {
+    const uid = genUid();
+    await store.setDoc(`uid_pool/${uid}`, { uid, gmail: null, claimed_at: null });
+  }
+}
+
+async function claimUid(store, norm, preferred = null) {
+  await ensurePool(store);
+  const want = preferred ? String(preferred).trim().toUpperCase() : null;
+  if (!store) {
+    const entries = [..._mem.pool.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+    let pick = want ? entries.find(([k, v]) => k === want && !v.gmail)?.[0] : null;
+    if (!pick) pick = entries.find(([, v]) => !v.gmail)?.[0];
+    if (!pick) {
+      const uid = genUid();
+      _mem.pool.set(uid, { gmail: norm, claimed_at: Date.now() });
+      return uid;
+    }
+    _mem.pool.get(pick).gmail = norm;
+    _mem.pool.get(pick).claimed_at = Date.now();
+    return pick;
+  }
+  const docs = await store.queryDocs('uid_pool', [], null, POOL_SIZE + 10);
+  const sorted = docs.slice().sort((a, b) => String(a.uid || a.id).localeCompare(String(b.uid || b.id)));
+  let pick = want
+    ? sorted.find(d => (d.uid || d.id) === want && !d.gmail)
+    : sorted.find(d => !d.gmail);
+  if (!pick) {
+    const uid = genUid();
+    await store.setDoc(`uid_pool/${uid}`, { uid, gmail: norm, claimed_at: Date.now() });
+    return uid;
+  }
+  const uid = pick.uid || pick.id;
+  await store.setDoc(`uid_pool/${uid}`, { uid, gmail: norm, claimed_at: Date.now() });
+  return uid;
+}
+
+async function listPool(store) {
+  await ensurePool(store);
+  if (!store) {
+    return [..._mem.pool.entries()].map(([uid, v]) => ({
+      uid, gmail: v.gmail, claimed: !!v.gmail, claimed_at: v.claimed_at || null,
+    })).sort((a, b) => a.uid.localeCompare(b.uid));
+  }
+  const docs = await store.queryDocs('uid_pool', [], null, POOL_SIZE + 10);
+  return docs.map(d => ({
+    uid: d.uid || d.id, gmail: d.gmail || null,
+    claimed: !!d.gmail, claimed_at: d.claimed_at || null,
+  })).sort((a, b) => a.uid.localeCompare(b.uid));
 }
 
 // Transaction masked id: globally unique AND derived from the account UID
@@ -143,15 +205,15 @@ function newAccount(norm, hash) {
   const h = parseInt(hash.slice(0, 8), 16);
   const ageDays = 90 + (h % 271);
   return {
-    gmail_hash: hash, gmail: norm, uid: genUid(),
-    balance: 100000, avg_spend: 1200, downstream_hops: 1,
+    gmail_hash: hash, gmail: norm, uid: null, // uid claimed from pool in getOrCreateAccount
+    balance: INITIAL_BALANCE, avg_spend: 1200, downstream_hops: 1,
     account_age_days: ageDays, past_flags: 0, tx_count: 0,
     created_at: Date.now() - ageDays * 86400 * 1000,
   };
 }
 
 // ── Account store ──
-async function getOrCreateAccount(gmail) {
+async function getOrCreateAccount(gmail, preferredUid = null) {
   const norm = normGmail(gmail);
   if (!norm || !norm.includes('@')) throw new Error('A valid Gmail address is required.');
   const hash = sha256(norm);
@@ -160,7 +222,8 @@ async function getOrCreateAccount(gmail) {
   if (!store) {
     let acc = _mem.accounts.get(hash);
     if (!acc) {
-      acc = { id: hash, ...newAccount(norm, hash) };
+      acc = { id: hash, ...newAccount(norm, hash), uid: await claimUid(null, norm, preferredUid) };
+      acc.sim_upi = simUpiOf(acc.uid);
       _mem.accounts.set(hash, acc);
     }
     return acc;
@@ -170,9 +233,29 @@ async function getOrCreateAccount(gmail) {
   const snap = await store.getDoc(path);
   if (snap.exists) return { id: snap.id, ...snap.data() };
 
-  const acc = newAccount(norm, hash);
+  const uid = await claimUid(store, norm, preferredUid);
+  const acc = { ...newAccount(norm, hash), uid, sim_upi: simUpiOf(uid) };
   await store.setDoc(path, acc);
   return { id: hash, ...acc };
+}
+
+function simUpiOf(uid) {
+  const digits = [...sha256(uid || '')].map(c => parseInt(c, 16) % 10).join('').slice(0, 10);
+  return `fg${digits}@simupi`;
+}
+
+async function findAccountByUpi(upi) {
+  const want = (upi || '').trim().toLowerCase();
+  if (!want) return null;
+  const store = await getStore();
+  const match = (a) => a && (a.sim_upi === want || simUpiOf(a.uid) === want);
+  if (!store) {
+    for (const acc of _mem.accounts.values()) if (match(acc)) return acc;
+    return null;
+  }
+  const docs = await store.queryDocs('accounts', [], null, 200);
+  for (const d of docs) if (match(d)) return { id: d.id ?? d.gmail_hash, ...d };
+  return null;
 }
 
 async function findAccount(identifier) {
@@ -181,12 +264,14 @@ async function findAccount(identifier) {
   const store = await getStore();
   if (!store) {
     for (const acc of _mem.accounts.values()) {
-      if (acc.gmail === norm || acc.uid === ident.toUpperCase()) return acc;
+      if (acc.gmail === norm || acc.uid === ident.toUpperCase() || acc.sim_upi === ident.toLowerCase()) return acc;
     }
     return null;
   }
   const snap = await store.getDoc(`accounts/${sha256(norm)}`);
   if (snap.exists) return { id: snap.id, ...snap.data() };
+  const byUpi = await findAccountByUpi(ident);
+  if (byUpi) return byUpi;
   const q = await store.queryDocs('accounts', [['uid', '==', ident.toUpperCase()]], null, 1);
   return q.length ? { id: q[0].id ?? q[0].gmail_hash, ...q[0] } : null;
 }
@@ -214,9 +299,14 @@ async function recordApproved(accountId, txn, amount) {
       tx_count: n + 1, updated_at: Date.now(),
     };
   };
+  // P2P settlement: resolve receiver account (if it's a registered sim_upi)
+  const recvAcc = await findAccountByUpi(txn.receiver_upi || txn.receiver_identifier);
+  const recvId = recvAcc && accountIdOf(recvAcc) !== accountId ? accountIdOf(recvAcc) : null;
+
   if (!store) {
     const acc = await getAccountById(accountId);
     Object.assign(acc, apply(acc));
+    if (recvId) { const r = await getAccountById(recvId); r.balance = +(r.balance + amount).toFixed(2); }
     _mem.txns.set(txn.masked_id, { ...txn, account_id: accountId, created_at: txn.created_at || Date.now() });
     return;
   }
@@ -225,6 +315,10 @@ async function recordApproved(accountId, txn, amount) {
     const snap = await t.get(`accounts/${accountId}`);
     if (!snap.exists) throw new Error('account_not_found');
     t.update(`accounts/${accountId}`, apply(snap.data()));
+    if (recvId) {
+      const rsnap = await t.get(`accounts/${recvId}`);
+      if (rsnap.exists) t.update(`accounts/${recvId}`, { balance: +(rsnap.data().balance + amount).toFixed(2), updated_at: Date.now() });
+    }
     t.set(`transactions/${docId}`, { ...txn, account_id: accountId, created_at: txn.created_at || Date.now() });
   });
 }
@@ -262,6 +356,20 @@ async function recentTransactions(accountId, uid, limit = 15) {
     .map(shape);
 }
 
+async function historyTransactions(uid, limit = 500) {
+  const txns = await accountTxns(uid, limit);
+  return txns
+    .sort((a, b) => (b.created_at || 0) - (a.created_at || 0))
+    .map(d => ({
+      masked_id: d.masked_id,
+      receiver: d.receiver_upi || d.receiver_identifier || '',
+      amount: d.amount, risk_score: d.risk_score, status: d.status,
+      flags: d.flags || d.triggered_rules || [],
+      ai_summary: d.ai_summary || null,
+      created_at: d.created_at,
+    }));
+}
+
 async function getTxnByMasked(maskedId) {
   const store = await getStore();
   if (!store) return _mem.txns.get(maskedId) || null;
@@ -291,15 +399,23 @@ async function overrideTxn(maskedId) {
     };
   };
 
+  const recvAcc = await findAccountByUpi(txn.receiver_upi || txn.receiver_identifier);
+  const recvId = recvAcc && accountIdOf(recvAcc) !== txn.account_id ? accountIdOf(recvAcc) : null;
+
   if (!store) {
     txn.status = 'OVERRIDDEN';
     const acc = await getAccountById(txn.account_id);
     if (acc) Object.assign(acc, applyDebit(acc));
+    if (recvId) { const r = await getAccountById(recvId); r.balance = +(r.balance + txn.amount).toFixed(2); }
     return { ok: true, masked_id: maskedId, status: 'OVERRIDDEN' };
   }
   await store.runTx(async (t) => {
     const snap = await t.get(`accounts/${txn.account_id}`);
     if (snap.exists) t.update(`accounts/${txn.account_id}`, applyDebit(snap.data()));
+    if (recvId) {
+      const rsnap = await t.get(`accounts/${recvId}`);
+      if (rsnap.exists) t.update(`accounts/${recvId}`, { balance: +(rsnap.data().balance + txn.amount).toFixed(2), updated_at: Date.now() });
+    }
     if (txnDocPath) t.update(txnDocPath, { status: 'OVERRIDDEN' });
   });
   return { ok: true, masked_id: maskedId, status: 'OVERRIDDEN' };
@@ -387,7 +503,7 @@ async function seedHistory(account, accountId) {
 
   const now = Date.now();
   const span = Math.max(30, account.account_age_days || 180) * 86400 * 1000;
-  const n = randint(20, 28);
+  const n = randint(10, 14);
   let written = 0;
 
   for (let i = 0; i < n; i++) {
@@ -396,14 +512,14 @@ async function seedHistory(account, accountId) {
     let receiver, amount, status, score, flags;
     if (risky) {
       receiver = choice(SEED_RISKY_RECEIVERS);
-      amount = +rand(8000, 60000).toFixed(2);
+      amount = +rand(5000, 25000).toFixed(2);
       status = 'BLOCKED';
       score = choice([70, 85, 100]);
       flags = ['VALUE_SPIKE', 'NETWORK_LAYERING', 'RECEIVER_REPUTATION'].slice(0, randint(1, 3));
     } else {
       receiver = choice(SEED_RECEIVERS);
-      amount = +triangular(100, 3200, 700).toFixed(2);
-      if (rng() < 0.04) amount = +rand(8000, 12000).toFixed(2);
+      amount = +triangular(50, 900, 180).toFixed(2);
+      if (rng() < 0.04) amount = +rand(1200, 3000).toFixed(2);
       status = 'APPROVED';
       score = randint(0, 38);
       flags = [];
@@ -531,10 +647,9 @@ function json(statusCode, body) {
 }
 
 function accountPayload(a, backend) {
-  const digits = (a.uid.match(/\d/g) || []).join('').slice(-8);
   return {
     gmail: a.gmail, uid: a.uid, fake_account_no: a.uid, // uid aliases fake_account_no for UI compat
-    sim_upi: `acc${digits}@simupi`,
+    sim_upi: a.sim_upi || simUpiOf(a.uid),
     balance: +(+a.balance).toFixed(2),
     avg_spend: +(+a.avg_spend).toFixed(2),
     downstream_hops: a.downstream_hops, account_age_days: a.account_age_days,
@@ -553,12 +668,53 @@ function storeMode() {
   return 'memory-fallback';
 }
 
+// ── Admin Control: full registry view ──
+async function adminAccounts() {
+  const store = await getStore();
+  const pool = await listPool(store);
+  const taken = pool.filter(p => p.claimed).length;
+
+  let accounts;
+  if (!store) {
+    accounts = [..._mem.accounts.values()].map(a => ({ ...a }));
+  } else {
+    accounts = await store.queryDocs('accounts', [], null, 200);
+  }
+  const txCounts = {};
+  for (const a of accounts) {
+    const id = accountIdOf(a);
+    const txns = await accountTxns(a.uid);
+    txCounts[id] = {
+      tx_count: txns.length,
+      blocked_count: txns.filter(t => t.status === 'BLOCKED').length,
+    };
+  }
+  const shaped = accounts.map(a => {
+    const id = accountIdOf(a);
+    const c = txCounts[id] || { tx_count: a.tx_count || 0, blocked_count: 0 };
+    return {
+      gmail: a.gmail, uid: a.uid, balance: +(+a.balance).toFixed(2),
+      avg_spend: +(+a.avg_spend).toFixed(2), past_flags: a.past_flags || 0,
+      risk_status: (a.past_flags || 0) >= 5 ? 'FLAGGED' : 'ACTIVE',
+      account_age_days: a.account_age_days,
+      tx_count: c.tx_count, blocked_count: c.blocked_count,
+      created_at: a.created_at,
+    };
+  });
+  const totals = {
+    accounts: shaped.length,
+    transactions: shaped.reduce((s, a) => s + a.tx_count, 0),
+    blocked: shaped.reduce((s, a) => s + a.blocked_count, 0),
+  };
+  return { accounts: shaped, pool, pool_stats: { total: pool.length, taken, free: pool.length - taken }, totals };
+}
+
 module.exports = {
   getStore, storeMode, sha256, normGmail, envKey, genUid, genMaskedId,
   getOrCreateAccount, findAccount, getAccountById, accountIdOf,
   recordApproved, recordBlocked, recentTransactions,
   getTxnByMasked, overrideTxn, evaluate, RULES: RULE_DEFS, THRESHOLD,
   blockedCount, txnsSince, receiverStats, pseudoReceiverAgeDays,
-  txnCount, seedHistory, accountTxns,
+  txnCount, seedHistory, accountTxns, adminAccounts, historyTransactions,
   generateReport, json, accountPayload,
 };

@@ -5,7 +5,7 @@ exports.handler = async (event) => {
   let body = {};
   try { body = JSON.parse(event.body || '{}'); } catch (e) { return L.json(400, { ok: false, error: 'invalid_json' }); }
   try {
-    const account = await L.getOrCreateAccount(body.gmail || '');
+    const account = await L.getOrCreateAccount(body.gmail || '', body.uid || body.preferred_uid || null);
     const accountId = L.accountIdOf(account);
     // Brand-new account → seed deterministic UPI history so live features
     // (avg_spend, past_flags, receiver reputation, velocity) are real data.

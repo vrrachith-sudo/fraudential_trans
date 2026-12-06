@@ -100,6 +100,7 @@ def _gen_masked_id() -> str:
 def _account_payload(account: dict, backend: str = None) -> dict:
     return {
         "gmail": account["gmail"],
+        "uid": account["fake_account_no"],
         "fake_account_no": account["fake_account_no"],
         "sim_upi": account["sim_upi"],
         "balance": round(account["balance"], 2),
@@ -134,8 +135,9 @@ def api_status():
 def account_init():
     data = request.get_json(force=True, silent=True) or {}
     gmail = data.get("gmail", "")
+    preferred_uid = data.get("uid") or data.get("preferred_uid") or None
     try:
-        account = db.get_or_create_account(gmail)
+        account = db.get_or_create_account(gmail, preferred_uid)
     except ValueError as e:
         return jsonify({"ok": False, "error": str(e)}), 400
     # Brand-new account → seed a deterministic UPI transaction history so all
@@ -438,6 +440,37 @@ def stream_ai_report():
         mimetype="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
+
+@app.route("/admin/accounts", methods=["GET", "POST"])
+def admin_accounts():
+    """Admin Control view: UID pool claim status + every account + totals."""
+    return jsonify({"ok": True, **db.admin_accounts()})
+
+
+@app.get("/admin/backup")
+def admin_backup():
+    """Download a portable .sql dump (accounts + transactions + uid_pool)."""
+    return Response(
+        db.export_sql(),
+        mimetype="application/sql",
+        headers={"Content-Disposition": "attachment; filename=fraudguard-backup.sql"},
+    )
+
+
+@app.post("/transaction-history")
+def transaction_history():
+    """Full ledger for the Transaction History tab (live data only)."""
+    data = request.get_json(force=True, silent=True) or {}
+    sender = data.get("sender_gmail") or data.get("uid") or data.get("fake_account_no") or ""
+    account = db.find_account(sender)
+    if not account:
+        return jsonify({"ok": False, "error": "account_not_found"}), 404
+    return jsonify({
+        "ok": True,
+        "account": _account_payload(account),
+        "transactions": db.get_all_transactions(account["id"]),
+    })
 
 
 @app.post("/override-transaction")
