@@ -2,275 +2,355 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>FraudGuard AI — Fraud Detection Middleware</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>FraudGuard AI — UPI</title>
 <script src="https://cdn.tailwindcss.com"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
 <style>
-  body{background:#f6f7f9;color:#0f172a;font-family:'Inter',system-ui,sans-serif;-webkit-font-smoothing:antialiased}
-  .mono{font-family:'JetBrains Mono',ui-monospace,monospace}
-  .card{background:#fff;border:1px solid #e6e8ec;border-radius:16px;box-shadow:0 1px 2px rgba(15,23,42,.04),0 8px 24px -12px rgba(15,23,42,.08)}
-  .field{width:100%;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:.6rem .8rem;font-size:.875rem;outline:none;transition:border-color .15s,box-shadow .15s}
-  .field:focus{border-color:#10b981;box-shadow:0 0 0 3px rgba(16,185,129,.12);background:#fff}
-  .label{display:block;font-size:.7rem;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:#94a3b8;margin-bottom:.35rem}
-  .cursor-blink::after{content:'▌';animation:blink 1s steps(1) infinite;color:#10b981}
-  @keyframes blink{50%{opacity:0}}
-  .term{white-space:pre-wrap;word-break:break-word;font-family:'JetBrains Mono',monospace}
-  .tabbtn{padding:.45rem 1rem;border-radius:999px;font-size:.8rem;font-weight:600;color:#64748b;transition:all .15s}
-  .tabbtn:hover{color:#0f172a;background:#f1f5f9}
-  .tabbtn.active{background:#0f172a;color:#fff}
-  .uidchip{font-family:'JetBrains Mono',monospace;font-size:10px;padding:.3rem .5rem;border-radius:8px;border:1px solid #e2e8f0;background:#f8fafc;color:#94a3b8;text-align:center;cursor:default;transition:all .15s}
-  .uidchip.taken{background:#ecfdf5;border-color:#a7f3d0;color:#047857;font-weight:600}
-  .uidchip.taken.mine{background:#0f172a;border-color:#0f172a;color:#34d399}
-  .uidchip.free{background:#fff;border-style:dashed}
-  table.ledger th{font-size:.65rem;text-transform:uppercase;letter-spacing:.05em;color:#94a3b8;font-weight:600;text-align:left;padding:.5rem .75rem;border-bottom:1px solid #e6e8ec}
-  table.ledger td{padding:.55rem .75rem;font-size:.78rem;border-bottom:1px solid #f1f5f9;vertical-align:middle}
+  *{box-sizing:border-box}
+  body{background:#f5f5f5;color:#1a1a1a;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;margin:0;padding:0;min-height:100vh}
+  .mono{font-family:'SF Mono',Monaco,Consolas,monospace}
+  .card{background:#fff;border-radius:16px;box-shadow:0 2px 8px rgba(0,0,0,.08)}
+  .field{width:100%;background:#fff;border:1px solid #ddd;border-radius:12px;padding:14px 16px;font-size:16px;outline:none;transition:border-color .2s}
+  .field:focus{border-color:#10b981;box-shadow:0 0 0 3px rgba(16,185,129,.1)}
+  .label{display:block;font-size:12px;font-weight:600;color:#666;margin-bottom:6px;text-transform:uppercase;letter-spacing:.5px}
+  .btn-primary{width:100%;background:#10b981;color:#fff;border:none;border-radius:12px;padding:16px;font-size:16px;font-weight:700;cursor:pointer;transition:background .2s}
+  .btn-primary:hover{background:#059669}
+  .btn-primary:disabled{background:#ccc;cursor:not-allowed}
+  .btn-secondary{background:#f0f0f0;color:#333;border:none;border-radius:12px;padding:12px 20px;font-size:14px;font-weight:600;cursor:pointer}
+  .tabbar{position:fixed;bottom:0;left:0;right:0;background:#fff;border-top:1px solid #eee;padding:8px 0 calc(8px + env(safe-area-inset-bottom));display:flex;justify-content:space-around;z-index:40}
+  .tab-item{display:flex;flex-direction:column;align-items:center;gap:4px;padding:8px 16px;border:none;background:none;cursor:pointer;color:#999;font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.5px}
+  .tab-item.active{color:#10b981}
+  .tab-item svg{width:24px;height:24px}
+  .content{padding:16px;padding-bottom:100px;max-width:480px;margin:0 auto}
+  .header{background:#fff;padding:16px;border-bottom:1px solid #eee;position:sticky;top:0;z-index:30}
+  .status-badge{display:inline-block;padding:4px 12px;border-radius:20px;font-size:11px;font-weight:700;text-transform:uppercase}
+  .status-approved{background:#d1fae5;color:#065f46}
+  .status-blocked{background:#fee2e2;color:#991b1b}
+  .status-overridden{background:#fef3c7;color:#92400e}
+  .tx-item{display:flex;justify-content:space-between;align-items:center;padding:14px 0;border-bottom:1px solid #f0f0f0}
+  .tx-item:last-child{border-bottom:none}
+  .uid-chip{font-family:'SF Mono',Monaco,monospace;font-size:10px;padding:6px 8px;border-radius:6px;border:1px solid #ddd;background:#f9f9f9;color:#999;text-align:center}
+  .uid-chip.taken{background:#ecfdf5;border-color:#a7f3d0;color:#047857;font-weight:600}
+  .uid-chip.free{background:#fff;border-style:dashed}
+  .scanner-overlay{position:fixed;inset:0;background:#000;z-index:100;display:flex;flex-direction:column}
+  .scanner-header{padding:20px;display:flex;justify-content:space-between;align-items:center;background:linear-gradient(to bottom,rgba(0,0,0,.9),transparent)}
+  .viewfinder{flex:1;position:relative;display:flex;align-items:center;justify-content:center}
+  .viewfinder-frame{width:280px;height:280px;border:4px solid rgba(255,255,255,.1);border-radius:24px;position:relative}
+  .corner{position:absolute;width:64px;height:64px;border:8px solid #10b981}
+  .corner-tl{top:0;left:0;border-right:none;border-bottom:none;border-radius:24px 0 0 0}
+  .corner-tr{top:0;right:0;border-left:none;border-bottom:none;border-radius:0 24px 0 0}
+  .corner-bl{bottom:0;left:0;border-right:none;border-top:none;border-radius:0 0 0 24px}
+  .corner-br{bottom:0;right:0;border-left:none;border-top:none;border-radius:0 0 24px 0}
+  .scan-line{position:absolute;top:8%;left:32px;right:32px;height:4px;background:linear-gradient(to right,transparent,#10b981,transparent);animation:scan 2.4s ease-in-out infinite;box-shadow:0 0 30px #10b981}
+  @keyframes scan{0%,100%{top:8%}50%{top:88%}}
+  .shutter-btn{width:80px;height:80px;border-radius:50%;border:8px solid rgba(255,255,255,.2);background:#10b981;box-shadow:0 0 50px rgba(16,185,129,.6);cursor:pointer;display:flex;align-items:center;justify-content:center;margin:0 auto}
+  .shutter-btn:active{transform:scale(.75)}
+  .shutter-inner{width:40px;height:40px;border-radius:50%;border:4px solid rgba(255,255,255,.5)}
+  .modal{position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:50;display:flex;align-items:center;justify-content:center;padding:16px}
+  .modal-card{background:#fff;border-radius:24px;padding:24px;width:100%;max-width:360px;text-align:center}
+  .result-card{position:fixed;inset:0;background:rgba(0,0,0,.9);z-index:120;display:flex;align-items:center;justify-content:center;padding:24px;backdrop-filter:blur(12px)}
+  .result-inner{background:#1a1a1a;border-radius:32px;padding:40px;width:100%;max-width:360px;text-align:center;border:4px solid #10b981}
+  .result-inner.error{border-color:#ef4444}
+  .balance-display{font-size:28px;font-weight:800;color:#10b981}
+  .hidden{display:none!important}
 </style>
 </head>
-<body class="min-h-screen">
+<body>
 
-<nav class="sticky top-0 z-30 border-b border-slate-200/80" style="backdrop-filter:blur(12px);background:rgba(255,255,255,.85)">
-  <div class="max-w-[1200px] mx-auto px-6 h-16 flex items-center gap-4">
-    <div class="w-9 h-9 rounded-xl bg-slate-900 flex items-center justify-center">
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#34d399" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
-    </div>
+<!-- Header -->
+<div class="header">
+  <div class="flex items-center justify-between">
     <div>
-      <p class="font-bold text-slate-900 leading-tight text-[15px]">FraudGuard <span class="text-emerald-600">AI</span></p>
-      <p class="text-[10px] text-slate-400 tracking-widest uppercase">Transaction Risk Middleware</p>
+      <h1 class="text-lg font-black" style="background:linear-gradient(90deg,#10b981,#059669);-webkit-background-clip:text;-webkit-text-fill-color:transparent">FraudGuard AI</h1>
+      <p class="text-xs text-gray-500 uppercase tracking-widest">UPI Payment</p>
     </div>
-    <div class="flex-1"></div>
-    <div id="acctChip" class="hidden items-center gap-2 text-[11px] mono px-3 py-1.5 rounded-full bg-slate-900 text-emerald-300 font-semibold"></div>
-    <span id="backend" class="text-[11px] px-3 py-1.5 rounded-full bg-slate-100 text-slate-500 font-semibold">checking backend…</span>
-  </div>
-  <div class="max-w-[1200px] mx-auto px-6 pb-3 flex gap-1.5">
-    <button class="tabbtn active" data-tab="pay" onclick="showTab('pay')">Pay</button>
-    <button class="tabbtn" data-tab="history" onclick="showTab('history')">Transaction History</button>
-    <button class="tabbtn" data-tab="admin" onclick="showTab('admin')">Admin Control</button>
-  </div>
-</nav>
-
-<main class="max-w-[1200px] mx-auto px-6 py-6">
-
-  <!-- ═══ TAB 1 · PAY ═══ -->
-  <section id="tab-pay" class="grid lg:grid-cols-12 gap-6">
-
-    <div class="lg:col-span-12 space-y-6">
-      <!-- Identity anchor -->
-      <div class="card p-5 flex flex-wrap items-end gap-3">
-        <div class="flex-1 min-w-[240px]">
-          <label class="label">Gmail — account anchor</label>
-          <input id="gmail" value="demo.user@gmail.com" class="field mono" placeholder="you@gmail.com">
-        </div>
-        <div class="w-44">
-          <label class="label">UID slot</label>
-          <select id="uidPick" class="field mono text-xs"><option value="">Auto — next free</option></select>
-        </div>
-        <button onclick="init()" class="px-5 py-2.5 rounded-lg bg-slate-900 text-white text-sm font-semibold hover:bg-slate-700 transition">Resolve / Register</button>
-        <button onclick="switchAccount()" class="px-4 py-2.5 rounded-lg border border-slate-200 text-sm font-semibold text-slate-500 hover:bg-slate-50 transition">Switch</button>
-        <div id="seededNote" class="text-[11px] text-slate-400 w-full"></div>
-      </div>
-
-      <!-- Resolved identity strip -->
-      <div id="identity" class="hidden card p-5 grid sm:grid-cols-4 gap-4">
-        <div><p class="label">UID</p><p id="idUid" class="mono font-bold text-slate-900"></p></div>
-        <div><p class="label">UPI Handle</p><p id="idUpi" class="mono text-sm text-slate-600"></p></div>
-        <div><p class="label">Balance</p><p id="idBal" class="mono font-bold text-emerald-600"></p></div>
-        <div><p class="label">Risk Status</p><p id="idRisk" class="text-sm font-bold"></p></div>
-      </div>
-    </div>
-
-    <!-- Payment composer -->
-    <section class="lg:col-span-5 card p-5 h-fit">
-      <h2 class="text-sm font-bold text-slate-900 mb-4">Payment Composer</h2>
-      <div class="space-y-4">
-        <div>
-          <label class="label">Sender</label>
-          <div class="field bg-slate-50 flex justify-between items-center"><span id="acct" class="mono text-sm text-slate-500">— resolve an account —</span></div>
-        </div>
-        <div class="grid grid-cols-2 gap-3">
-          <div><label class="label">Receiver UPI</label><input id="receiver" value="prize.claim99@ybl" class="field mono"></div>
-          <div><label class="label">Amount ₹</label><input id="amount" type="number" value="45000" class="field"></div>
-        </div>
-        <div class="flex gap-2">
-          <button onclick="showMyQR()" class="flex-1 text-xs px-3 py-2.5 rounded-lg border border-slate-200 bg-white hover:border-emerald-300 hover:bg-emerald-50/50 text-slate-600 transition font-semibold">My UPI QR</button>
-          <button onclick="openScanner()" class="flex-1 text-xs px-3 py-2.5 rounded-lg border border-slate-200 bg-white hover:border-sky-300 hover:bg-sky-50/50 text-slate-600 transition font-semibold">Scan QR</button>
-        </div>
-        <details class="border border-slate-200 rounded-xl overflow-hidden">
-          <summary class="px-4 py-3 text-xs font-semibold text-slate-500 cursor-pointer hover:bg-slate-50">Simulated Bank Metadata</summary>
-          <div class="grid grid-cols-2 gap-3 px-4 pb-4">
-            <div><label class="label">Avg Spend</label><input id="mAvg" type="number" value="1200" class="field"></div>
-            <div><label class="label">Hops</label><input id="mHops" type="number" value="6" class="field"></div>
-            <div><label class="label">Age (days)</label><input id="mAge" type="number" value="2" class="field"></div>
-            <div><label class="label">Flags</label><input id="mFlags" type="number" value="3" class="field"></div>
-          </div>
-        </details>
-        <div class="flex gap-2">
-          <button onclick="preset(0)" class="flex-1 text-xs px-3 py-2.5 rounded-lg border border-slate-200 bg-white hover:border-emerald-300 hover:bg-emerald-50/50 text-slate-600 transition">Normal · ₹250</button>
-          <button onclick="preset(1)" class="flex-1 text-xs px-3 py-2.5 rounded-lg border border-slate-200 bg-white hover:border-amber-300 hover:bg-amber-50/50 text-slate-600 transition">Purchase · ₹4k</button>
-          <button onclick="preset(2)" class="flex-1 text-xs px-3 py-2.5 rounded-lg border border-slate-200 bg-white hover:border-rose-300 hover:bg-rose-50/50 text-slate-600 transition">Scam · ₹20k</button>
-        </div>
-        <button onclick="pay()" class="w-full py-3 rounded-xl bg-slate-900 text-white font-semibold text-sm hover:bg-slate-700 transition">Authorize Payment</button>
-        <div id="result" class="text-sm font-bold"></div>
-      </div>
-    </section>
-
-    <!-- Middleware console -->
-    <section class="lg:col-span-7 space-y-6">
-      <div class="card p-5">
-        <div class="flex items-center justify-between mb-3">
-          <h2 class="text-sm font-bold text-slate-900">Risk Assessment</h2>
-          <span class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">Threshold 40</span>
-        </div>
-        <div id="privacy" class="text-xs mono text-slate-400 space-y-1 mb-4"></div>
-        <div class="flex items-center gap-4">
-          <div class="text-4xl font-extrabold" id="score">0</div>
-          <div class="flex-1">
-            <div class="h-2 bg-slate-100 rounded-full"><div id="bar" class="h-full bg-emerald-500 rounded-full transition-all duration-700" style="width:0%"></div></div>
-            <div class="text-[10px] text-slate-400 mt-1.5">approve 0–40 · block 41–100</div>
-          </div>
-        </div>
-        <div id="rules" class="mt-3 space-y-1 text-[11px]"></div>
-        <div id="liveFeatures" class="mt-3 grid grid-cols-3 gap-1.5 text-[10px]"></div>
-      </div>
-
-      <div class="card overflow-hidden">
-        <div class="flex items-center justify-between px-5 py-3.5 border-b border-slate-100">
-          <div>
-            <h2 class="text-sm font-bold text-slate-900">Forensic Analyst Console</h2>
-            <p class="text-[10px] text-slate-400">live stream on blocked transactions</p>
-          </div>
-          <div class="flex items-center gap-2">
-            <span id="aiModel" class="text-[10px] mono px-2 py-0.5 rounded-md bg-slate-100 text-slate-500"></span>
-            <button id="ovr" onclick="overrideTx()" class="hidden text-[11px] px-3 py-1.5 rounded-lg bg-amber-100 text-amber-700 font-semibold hover:bg-amber-200">Manager Override</button>
-          </div>
-        </div>
-        <pre id="term" class="term bg-slate-950 text-emerald-300/90 text-[12.5px] leading-relaxed p-5 h-56 overflow-y-auto scroll-thin cursor-blink">// awaiting a blocked transaction…</pre>
-      </div>
-
-      <!-- Pregenerated receiver QR registry -->
-      <div class="card p-5">
-        <div class="flex items-center justify-between mb-1">
-          <h2 class="text-sm font-bold text-slate-900">Payee QR Registry</h2>
-          <span class="text-[10px] text-slate-400">tap to fill · scan works too</span>
-        </div>
-        <p class="text-[11px] text-slate-400 mb-4">Every payee below has a live UPI QR — scan it with the camera or tap the card to pay.</p>
-        <div id="qrRegistry" class="grid grid-cols-2 sm:grid-cols-3 gap-3"></div>
-      </div>
-    </section>
-  </section>
-
-  <!-- ═══ TAB 2 · TRANSACTION HISTORY ═══ -->
-  <section id="tab-history" class="hidden">
-    <div class="card p-5">
-      <div class="flex items-center justify-between mb-4">
-        <div>
-          <h2 class="text-sm font-bold text-slate-900">Transaction History</h2>
-          <p class="text-[11px] text-slate-400 mt-0.5" id="histSub">resolve an account on the Pay tab first</p>
-        </div>
-        <button onclick="loadHistory()" class="text-xs px-4 py-2 rounded-lg border border-slate-200 font-semibold text-slate-500 hover:bg-slate-50">Refresh</button>
-      </div>
-      <div class="overflow-x-auto">
-        <table class="ledger w-full">
-          <thead><tr>
-            <th>Txn ID</th><th>Receiver</th><th class="text-right">Amount</th><th>Risk</th><th>Status</th><th>Rules Hit</th><th>Time</th>
-          </tr></thead>
-          <tbody id="histBody"><tr><td colspan="7" class="text-slate-400">—</td></tr></tbody>
-        </table>
-      </div>
-    </div>
-  </section>
-
-  <!-- ═══ TAB 3 · ADMIN CONTROL ═══ -->
-  <section id="tab-admin" class="hidden space-y-6">
-    <div class="grid grid-cols-2 lg:grid-cols-4 gap-4" id="adminStats"></div>
-
-    <div class="card p-5">
-      <div class="flex items-center justify-between mb-1">
-        <h2 class="text-sm font-bold text-slate-900">UID Pool — account registry</h2>
-        <span class="text-[11px] text-slate-400" id="poolLegend"></span>
-      </div>
-      <p class="text-[11px] text-slate-400 mb-4">Every Gmail login claims the next free UID. Taken UIDs are locked to their account.</p>
-      <div id="poolGrid" class="grid grid-cols-5 sm:grid-cols-8 lg:grid-cols-10 gap-1.5"></div>
-    </div>
-
-    <div class="card p-5">
-      <h2 class="text-sm font-bold text-slate-900 mb-3">Registered Accounts</h2>
-      <div class="overflow-x-auto">
-        <table class="ledger w-full">
-          <thead><tr>
-            <th>Gmail</th><th>UID</th><th class="text-right">Balance</th><th class="text-right">Avg Spend</th><th class="text-right">Flags</th><th>Risk</th><th class="text-right">Txns</th><th class="text-right">Blocked</th>
-          </tr></thead>
-          <tbody id="adminBody"><tr><td colspan="8" class="text-slate-400">—</td></tr></tbody>
-        </table>
-      </div>
-    </div>
-  </section>
-</main>
-
-<!-- QR display modal -->
-<div id="qrModal" class="hidden fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4" onclick="if(event.target===this)closeQR()">
-  <div class="card p-6 w-full max-w-sm text-center">
-    <h3 class="text-sm font-bold text-slate-900 mb-1" id="qrTitle">UPI QR</h3>
-    <p class="text-[11px] text-slate-400 mb-4 mono" id="qrSub"></p>
-    <div id="qrBox" class="flex justify-center"></div>
-    <button onclick="closeQR()" class="mt-5 text-xs px-4 py-2 rounded-lg bg-slate-900 text-white font-semibold">Close</button>
+    <div id="balanceChip" class="balance-display hidden"></div>
   </div>
 </div>
 
-<!-- Full-screen UPI scanner (cleancredit-style) -->
-<div id="scanOverlay" class="hidden fixed inset-0 z-[100] bg-black flex-col">
-  <div class="p-5 flex justify-between items-center bg-gradient-to-b from-black/90 to-transparent">
-    <div>
-      <h3 class="font-black text-emerald-400 uppercase text-sm tracking-[0.3em]">Scanner Active</h3>
-      <p class="text-[10px] text-slate-400 uppercase font-bold mt-1">Focus on UPI QR</p>
+<!-- Content -->
+<div class="content">
+
+  <!-- Login Screen -->
+  <div id="loginScreen" class="card p-6">
+    <h2 class="text-xl font-bold mb-2">Login to UPI</h2>
+    <p class="text-sm text-gray-600 mb-6">Enter your Gmail to get your UPI account</p>
+    <div class="mb-4">
+      <label class="label">Gmail</label>
+      <input id="gmail" type="email" class="field" placeholder="you@gmail.com">
     </div>
-    <button onclick="closeScanner()" class="bg-white/10 px-5 py-3 rounded-full backdrop-blur-lg"><span class="text-xs font-black text-white">CANCEL</span></button>
+    <div class="mb-6">
+      <label class="label">UID Slot (optional)</label>
+      <select id="uidPick" class="field text-sm">
+        <option value="">Auto — next free</option>
+      </select>
+    </div>
+    <button onclick="init()" class="btn-primary" id="loginBtn">Get UPI Account</button>
+    <div id="loginError" class="text-red-500 text-sm mt-3 hidden"></div>
   </div>
-  <div class="flex-1 relative flex items-center justify-center overflow-hidden">
-    <video id="scanVideo" autoplay playsinline muted class="w-full h-full object-cover"></video>
-    <div class="absolute inset-0 pointer-events-none flex items-center justify-center">
-      <div class="w-72 h-72 sm:w-80 sm:h-80 border-4 border-white/10 rounded-[2.5rem] relative">
-        <div class="absolute top-0 left-0 w-16 h-16 border-t-[8px] border-l-[8px] border-emerald-400 rounded-tl-[2.5rem]"></div>
-        <div class="absolute bottom-0 right-0 w-16 h-16 border-b-[8px] border-r-[8px] border-emerald-400 rounded-br-[2.5rem]"></div>
-        <div class="absolute top-0 left-8 right-8 h-1 bg-gradient-to-r from-transparent via-emerald-400 to-transparent" style="animation:scanline 2.4s ease-in-out infinite;box-shadow:0 0 30px #10b981"></div>
+
+  <!-- Main App (hidden until login) -->
+  <div id="mainApp" class="hidden">
+
+    <!-- Account Info -->
+    <div class="card p-4 mb-4">
+      <div class="flex justify-between items-center mb-2">
+        <span class="text-xs text-gray-500 uppercase font-semibold">Account</span>
+        <button onclick="switchAccount()" class="text-xs text-gray-400">Switch</button>
       </div>
+      <div class="flex justify-between items-center">
+        <div>
+          <p class="font-bold mono" id="accountUid">—</p>
+          <p class="text-xs text-gray-500 mono" id="accountUpi">—</p>
+        </div>
+        <div class="text-right">
+          <p class="text-xs text-gray-500 uppercase">Balance</p>
+          <p class="balance-display" id="accountBalance">₹0</p>
+        </div>
+      </div>
+      <div id="riskStatus" class="mt-2"></div>
+    </div>
+
+    <!-- Pay Tab -->
+    <div id="tab-pay">
+      <!-- Scan QR Button (primary UPI flow) -->
+      <div class="card p-6 mb-4 text-center">
+        <button onclick="openScanner()" class="w-full py-6 rounded-2xl bg-emerald-500 text-white font-black text-lg uppercase tracking-widest shadow-lg active:scale-95 transition-all">
+          📷 Scan QR Code
+        </button>
+        <p class="text-xs text-gray-500 mt-3">Scan any UPI QR to pay</p>
+      </div>
+
+      <!-- Or Pay by UID -->
+      <div class="card p-4 mb-4">
+        <div class="flex items-center gap-3 mb-4">
+          <div class="flex-1 h-px bg-gray-200"></div>
+          <span class="text-xs text-gray-500 font-semibold">OR</span>
+          <div class="flex-1 h-px bg-gray-200"></div>
+        </div>
+        <h3 class="font-bold mb-3">Pay by UID</h3>
+        <div class="mb-3">
+          <label class="label">Receiver UID / UPI</label>
+          <input id="receiver" class="field mono" placeholder="FG-XXXX-XXXX or name@upi">
+        </div>
+        <div class="mb-3">
+          <label class="label">Amount (₹)</label>
+          <input id="amount" type="number" class="field" placeholder="0">
+        </div>
+        <button onclick="pay()" class="btn-primary" id="payBtn">Send Money</button>
+        <div id="payResult" class="mt-3"></div>
+      </div>
+
+      <!-- My QR -->
+      <div class="card p-4 mb-4">
+        <button onclick="showMyQR()" class="w-full py-3 rounded-xl border-2 border-emerald-500 text-emerald-600 font-bold uppercase tracking-widest">
+          Show My QR
+        </button>
+      </div>
+
+      <!-- Risk Assessment (compact) -->
+      <div id="riskCard" class="card p-4 hidden">
+        <div class="flex justify-between items-center mb-2">
+          <span class="text-xs font-bold uppercase text-gray-500">Risk Score</span>
+          <span id="riskScore" class="text-2xl font-black">0</span>
+        </div>
+        <div class="h-2 bg-gray-100 rounded-full mb-2">
+          <div id="riskBar" class="h-full bg-emerald-500 rounded-full transition-all" style="width:0%"></div>
+        </div>
+        <div id="riskRules" class="text-xs space-y-1"></div>
+      </div>
+
+      <!-- AI Report -->
+      <div id="aiCard" class="card p-4 hidden mt-4">
+        <h4 class="font-bold mb-2 text-sm">Fraud Analysis</h4>
+        <div id="aiReport" class="text-sm text-gray-700 whitespace-pre-line"></div>
+      </div>
+    </div>
+
+    <!-- History Tab -->
+    <div id="tab-history" class="hidden">
+      <div class="card p-4">
+        <div class="flex justify-between items-center mb-4">
+          <h3 class="font-bold">Transaction History</h3>
+          <button onclick="loadHistory()" class="text-xs text-gray-500">Refresh</button>
+        </div>
+        <div id="historyList" class="text-sm">
+          <p class="text-gray-400">No transactions yet</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Admin Tab -->
+    <div id="tab-admin" class="hidden">
+      <div class="grid grid-cols-2 gap-3 mb-4">
+        <div class="card p-3 text-center">
+          <p class="text-xs text-gray-500 uppercase">Accounts</p>
+          <p class="text-2xl font-black" id="statAccounts">0</p>
+        </div>
+        <div class="card p-3 text-center">
+          <p class="text-xs text-gray-500 uppercase">UIDs Used</p>
+          <p class="text-2xl font-black" id="statUids">0/50</p>
+        </div>
+        <div class="card p-3 text-center">
+          <p class="text-xs text-gray-500 uppercase">Transactions</p>
+          <p class="text-2xl font-black" id="statTxns">0</p>
+        </div>
+        <div class="card p-3 text-center">
+          <p class="text-xs text-gray-500 uppercase">Blocked</p>
+          <p class="text-2xl font-black text-red-500" id="statBlocked">0</p>
+        </div>
+      </div>
+
+      <div class="card p-4 mb-4">
+        <h3 class="font-bold mb-2">UID Pool</h3>
+        <p class="text-xs text-gray-500 mb-3">Taken UIDs show the Gmail that claimed them</p>
+        <div id="uidGrid" class="grid grid-cols-4 gap-2"></div>
+      </div>
+
+      <div class="card p-4">
+        <h3 class="font-bold mb-3">All Accounts</h3>
+        <div class="overflow-x-auto">
+          <table class="w-full text-xs">
+            <thead>
+              <tr class="text-left text-gray-500 border-b">
+                <th class="pb-2">Gmail</th>
+                <th class="pb-2">UID</th>
+                <th class="pb-2 text-right">Balance</th>
+                <th class="pb-2 text-right">Flags</th>
+              </tr>
+            </thead>
+            <tbody id="accountsTable"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Bottom Tab Bar -->
+<div class="tabbar hidden" id="tabbar">
+  <button class="tab-item active" data-tab="pay" onclick="showTab('pay')">
+    <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+    Pay
+  </button>
+  <button class="tab-item" data-tab="history" onclick="showTab('history')">
+    <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/></svg>
+    History
+  </button>
+  <button class="tab-item" data-tab="admin" onclick="showTab('admin')">
+    <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
+    Admin
+  </button>
+</div>
+
+<!-- QR Modal -->
+<div id="qrModal" class="modal hidden" onclick="if(event.target===this)closeQR()">
+  <div class="modal-card">
+    <h3 class="font-bold mb-2">My UPI QR</h3>
+    <p class="text-xs text-gray-500 mb-4 mono" id="qrSub"></p>
+    <div id="qrBox" class="flex justify-center mb-4"></div>
+    <button onclick="closeQR()" class="btn-secondary">Close</button>
+  </div>
+</div>
+
+<!-- Scanner Overlay -->
+<div id="scanOverlay" class="scanner-overlay hidden">
+  <div class="scanner-header">
+    <div>
+      <h3 class="font-black text-emerald-400 uppercase text-sm tracking-widest">Scanner Active</h3>
+      <p class="text-xs text-gray-400 uppercase">Focus on UPI QR</p>
+    </div>
+    <button onclick="closeScanner()" class="bg-white/10 px-5 py-3 rounded-full backdrop-blur"><span class="text-xs font-black text-white">CANCEL</span></button>
+  </div>
+  <div class="viewfinder">
+    <video id="scanVideo" autoplay playsinline muted class="absolute inset-0 w-full h-full object-cover"></video>
+    <div class="viewfinder-frame">
+      <div class="corner corner-tl"></div>
+      <div class="corner corner-tr"></div>
+      <div class="corner corner-bl"></div>
+      <div class="corner corner-br"></div>
+      <div class="scan-line"></div>
     </div>
   </div>
   <div class="p-8 flex justify-center bg-gradient-to-t from-black/90 to-transparent">
-    <button onclick="captureScan()" class="w-24 h-24 rounded-full border-[8px] border-white/20 bg-emerald-500 shadow-[0_0_50px_rgba(16,185,129,0.6)] active:scale-75 transition-all flex items-center justify-center">
-      <div class="w-10 h-10 rounded-full border-4 border-white/50"></div>
-    </button>
+    <button onclick="captureScan()" class="shutter-btn"><div class="shutter-inner"></div></button>
   </div>
 </div>
 
-<!-- Analyzing overlay -->
-<div id="analyzeOverlay" class="hidden fixed inset-0 z-[110] flex flex-col items-center justify-center bg-slate-950/95 backdrop-blur-2xl">
+<!-- Analyzing Overlay -->
+<div id="analyzeOverlay" class="fixed inset-0 z-[110] flex flex-col items-center justify-center bg-slate-950/95 hidden">
   <div class="relative w-32 h-32 mb-8">
     <div class="absolute inset-0 border-4 border-emerald-500 border-t-transparent rounded-full animate-spin"></div>
     <div class="absolute inset-0 flex items-center justify-center text-5xl">🛡️</div>
   </div>
-  <h2 class="text-xl font-black text-white animate-pulse uppercase tracking-[0.3em]">FraudGuard AI</h2>
-  <p class="text-emerald-400 text-xs font-black mt-3 uppercase tracking-[0.2em]">Decoding UPI signature…</p>
+  <h2 class="text-xl font-black text-white animate-pulse uppercase tracking-widest">FraudGuard AI</h2>
+  <p class="text-emerald-400 text-xs font-black mt-3 uppercase">Decoding UPI…</p>
 </div>
 
-<!-- Scan result card -->
-<div id="scanResult" class="hidden fixed inset-0 z-[120] flex items-center justify-center p-6 bg-slate-950/90 backdrop-blur-3xl">
-  <div id="scanResultCard" class="w-full max-w-sm p-10 rounded-[2.5rem] border-4 text-center shadow-2xl bg-slate-900 border-slate-700">
-    <div id="scanResultIcon" class="text-6xl mb-6"></div>
-    <h2 id="scanResultTitle" class="text-2xl font-black mb-3 uppercase italic tracking-tight"></h2>
-    <p id="scanResultMsg" class="text-sm font-bold leading-relaxed mb-8 text-slate-300 whitespace-pre-line"></p>
-    <button onclick="$('scanResult').classList.add('hidden')" class="w-full py-4 rounded-2xl font-black uppercase tracking-[0.25em] bg-emerald-500 text-slate-950 active:scale-95 transition-all">CLOSE</button>
+<!-- Result Card -->
+<div id="resultOverlay" class="result-card hidden">
+  <div id="resultInner" class="result-inner">
+    <div id="resultIcon" class="text-6xl mb-6"></div>
+    <h2 id="resultTitle" class="text-2xl font-black mb-3 uppercase italic"></h2>
+    <p id="resultMsg" class="text-sm font-bold leading-relaxed mb-8 text-gray-300 whitespace-pre-line"></p>
+    <button onclick="$('resultOverlay').classList.add('hidden')" class="w-full py-4 rounded-2xl font-black uppercase tracking-widest bg-emerald-500 text-slate-950">CLOSE</button>
   </div>
 </div>
 
-<style>@keyframes scanline{0%,100%{top:8%}50%{top:88%}}</style>
+<!-- Transaction Receipt Modal -->
+<div id="receiptModal" class="modal hidden" onclick="if(event.target===this)closeReceipt()">
+  <div class="modal-card" style="max-width:400px">
+    <div class="text-center mb-6">
+      <div id="receiptIcon" class="text-5xl mb-3">✅</div>
+      <h3 id="receiptTitle" class="text-xl font-black">Payment Successful</h3>
+      <p id="receiptStatus" class="text-sm text-gray-500 mt-1">Transaction completed</p>
+    </div>
+    <div class="bg-gray-50 rounded-xl p-4 mb-4">
+      <div class="flex justify-between items-center mb-3">
+        <span class="text-xs text-gray-500 uppercase">Amount</span>
+        <span id="receiptAmount" class="text-2xl font-black text-emerald-600">₹0</span>
+      </div>
+      <div class="space-y-2 text-sm">
+        <div class="flex justify-between">
+          <span class="text-gray-500">From</span>
+          <span id="receiptSender" class="font-mono font-semibold">—</span>
+        </div>
+        <div class="flex justify-between">
+          <span class="text-gray-500">To</span>
+          <span id="receiptReceiver" class="font-mono font-semibold">—</span>
+        </div>
+        <div class="flex justify-between">
+          <span class="text-gray-500">Txn ID</span>
+          <span id="receiptTxnId" class="font-mono text-xs">—</span>
+        </div>
+        <div class="flex justify-between">
+          <span class="text-gray-500">Time</span>
+          <span id="receiptTime" class="text-xs">—</span>
+        </div>
+        <div class="flex justify-between pt-2 border-t">
+          <span class="text-gray-500">Status</span>
+          <span id="receiptStatusBadge" class="status-badge status-approved">APPROVED</span>
+        </div>
+      </div>
+    </div>
+    <div class="bg-emerald-50 rounded-xl p-3 mb-4">
+      <p class="text-xs text-emerald-700 font-semibold mb-1">Balance Updated</p>
+      <div class="flex justify-between text-sm">
+        <span>Your Balance:</span>
+        <span id="receiptNewBalance" class="font-bold text-emerald-600">₹0</span>
+      </div>
+    </div>
+    <div class="flex gap-2">
+      <button onclick="closeReceipt()" class="btn-secondary flex-1">Close</button>
+      <button onclick="viewHistory()" class="btn-primary flex-1">View History</button>
+    </div>
+  </div>
+</div>
 
 <script>
-// ── Transport auto-detection ──
-// On *.netlify.app → same-origin Netlify Functions (Firestore + AI keys server-side).
-// Otherwise → local Flask at API_BASE (default http://127.0.0.1:5000).
+// ── Transport ──
 const ON_NETLIFY = /(^|\.)netlify\.app$/.test(location.hostname);
 const API_BASE = (window.FRAUDGUARD_API_BASE || 'http://127.0.0.1:5000').replace(/\/$/,'');
 const FN_MAP = {
@@ -279,29 +359,10 @@ const FN_MAP = {
   '/transaction-history':'transaction-history','/admin/accounts':'admin-accounts',
 };
 const USE_FUNCTIONS = ON_NETLIFY || (window.FRAUDGUARD_USE_FUNCTIONS === true);
-
-let account=null, lastBlocked=null, currentTab='pay';
-const PRESETS=[
- {r:'udupi.store@okaxis',a:250,avg:1200,h:1,age:400,f:0},
- {r:'croma.retail@okicici',a:4000,avg:1200,h:1,age:500,f:0},
- {r:'prize.claim99@ybl',a:20000,avg:1200,h:6,age:2,f:3},
-];
-// Pregenerated payee QRs — every card encodes a real upi:// deep link.
-const PAYEES=[
- {name:'Blinkit Mart',upi:'udupi.store@okaxis'},
- {name:'Croma Retail',upi:'croma.retail@okicici'},
- {name:'Swiggy Instamart',upi:'swiggy.instamart@ybl'},
- {name:'Amazon India',upi:'amazon.in@oksbi'},
- {name:'IRCTC Trains',upi:'irctc.trains@okhdfcbank'},
- {name:'PhonePe Merchant',upi:'phonepe.merchant@pty'},
- {name:'Netflix',upi:'netflix@pyms'},
- {name:'Spotify',upi:'spotify@pyms'},
- {name:'Uber Rides',upi:'uber.rides@okaxis'},
- {name:'Zomato',upi:'zomato.food@ybl'},
- {name:'Prize Claim ⚠',upi:'prize.claim99@ybl',risky:true},
- {name:'Crypto Doubler ⚠',upi:'crypto.doubler@wzrd',risky:true},
-];
 const $=id=>document.getElementById(id);
+
+let account=null, currentTab='pay';
+
 async function api(p,b){
   if(USE_FUNCTIONS){
     const r=await fetch('/.netlify/functions/'+FN_MAP[p],{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b||{})});
@@ -314,39 +375,53 @@ async function api(p,b){
 // ── Tabs ──
 function showTab(t){
   currentTab=t;
-  for(const tab of ['pay','history','admin']) $('tab-'+tab).classList.toggle('hidden',tab!==t);
-  document.querySelectorAll('.tabbtn').forEach(b=>b.classList.toggle('active',b.dataset.tab===t));
-  if(t==='history') loadHistory();
-  if(t==='admin') loadAdmin();
+  ['pay','history','admin'].forEach(tab=>$('tab-'+tab).classList.toggle('hidden',tab!==t));
+  document.querySelectorAll('.tab-item').forEach(b=>b.classList.toggle('active',b.dataset.tab===t));
+  if(t==='history')loadHistory();
+  if(t==='admin')loadAdmin();
 }
 
-async function ping(){
-  if(USE_FUNCTIONS){
-    $('backend').textContent='● Netlify Functions · Firestore + AI cascade';
-    $('backend').className='text-[11px] px-3 py-1.5 rounded-full bg-emerald-50 text-emerald-700 font-semibold';
-    $('aiModel').textContent='server-side cascade (NVIDIA→Groq→Gemini)';
-    return;
-  }
-  try{const r=await fetch(API_BASE+'/api/status');const j=await r.json();
-    $('backend').textContent='● Flask online · AI:'+(j.ai_chain?.length?j.ai_chain.join('→'):'offline')+' · '+j.firebase_backend;
-    $('backend').className='text-[11px] px-3 py-1.5 rounded-full bg-emerald-50 text-emerald-700 font-semibold';
-    $('aiModel').textContent=j.ai_model?`${j.ai_provider} · ${j.ai_model}`:'offline fallback';
-  }catch(e){$('backend').textContent='● backend unreachable — run py app.py';
-    $('backend').className='text-[11px] px-3 py-1.5 rounded-full bg-rose-50 text-rose-600 font-semibold';}
+// ── Auth ──
+async function init(){
+  const gmail=$('gmail').value.trim();
+  if(!gmail||!gmail.includes('@')){$('loginError').textContent='Enter a valid Gmail';$('loginError').classList.remove('hidden');return}
+  $('loginBtn').disabled=true;$('loginBtn').textContent='Loading…';
+  const res=await api('/account/init',{gmail,uid:$('uidPick').value||null});
+  $('loginBtn').disabled=false;$('loginBtn').textContent='Get UPI Account';
+  if(!res.ok){$('loginError').textContent=res.error||'Failed';$('loginError').classList.remove('hidden');return}
+  account=res.account;
+  $('loginScreen').classList.add('hidden');
+  $('mainApp').classList.remove('hidden');
+  $('tabbar').classList.remove('hidden');
+  $('balanceChip').classList.remove('hidden');
+  updateAccountUI();
+  loadUidOptions();
 }
 
-function acctChip(){
-  if(!account){$('acctChip').classList.add('hidden');$('acctChip').classList.remove('flex');return}
-  $('acctChip').classList.remove('hidden');$('acctChip').classList.add('flex');
-  $('acctChip').textContent=`${account.uid||account.fake_account_no} · ₹${(+account.balance).toLocaleString('en-IN')}`;
+function updateAccountUI(){
+  if(!account)return;
+  const uid=account.uid||account.fake_account_no;
+  $('accountUid').textContent=uid;
+  $('accountUpi').textContent=account.sim_upi;
+  $('accountBalance').textContent='₹'+(+account.balance).toLocaleString('en-IN');
+  $('balanceChip').textContent='₹'+(+account.balance).toLocaleString('en-IN');
+  const flags=account.past_flags||0;
+  $('riskStatus').innerHTML=flags>=5?`<span class="status-badge status-blocked">FLAGGED · ${flags} blocks</span>`:`<span class="status-badge status-approved">ACTIVE</span>`;
 }
 
-let uidPoolCache=null;
+function switchAccount(){
+  account=null;
+  $('mainApp').classList.add('hidden');
+  $('loginScreen').classList.remove('hidden');
+  $('tabbar').classList.add('hidden');
+  $('balanceChip').classList.add('hidden');
+  $('gmail').value='';
+}
+
 async function loadUidOptions(){
   try{
     const res=await api('/admin/accounts',{});
     if(!res.ok||!res.pool)return;
-    uidPoolCache=res.pool;
     const sel=$('uidPick');const cur=sel.value;
     const free=res.pool.filter(p=>!p.claimed).map(p=>p.uid);
     sel.innerHTML='<option value="">Auto — next free ('+free.length+' left)</option>'+
@@ -354,152 +429,253 @@ async function loadUidOptions(){
     if(cur)sel.value=cur;
   }catch(e){}
 }
-async function init(){
-  const res=await api('/account/init',{gmail:$('gmail').value,uid:$('uidPick').value||null});
-  if(!res.ok){$('result').innerHTML='<span class="text-rose-500">⚠ '+(res.error||'init failed')+'</span>';return}
-  account=res.account; acctChip();
-  const uid=account.uid||account.fake_account_no;
-  $('acct').textContent=uid+' · '+account.sim_upi+' · ₹'+account.balance.toLocaleString('en-IN');
-  $('identity').classList.remove('hidden');
-  $('idUid').textContent=uid;
-  $('idUpi').textContent=account.sim_upi;
-  $('idBal').textContent='₹'+account.balance.toLocaleString('en-IN');
-  const flagged=(account.past_flags||0)>=5;
-  $('idRisk').innerHTML=flagged?'<span class="text-rose-600">FLAGGED · '+account.past_flags+' blocks</span>':'<span class="text-emerald-600">ACTIVE</span>';
-  $('seededNote').textContent=res.seeded_transactions?`New account — ${res.seeded_transactions} historical UPI transactions seeded into the ledger.`:'';
-  $('histSub').textContent=`${account.gmail} · ${uid} · live ledger`;
-  loadUidOptions();
-  ping();
-}
-function switchAccount(){account=null;$('identity').classList.add('hidden');$('acct').textContent='— resolve an account —';$('acctChip').classList.add('hidden');$('gmail').select();}
 
-function preset(i){const p=PRESETS[i];$('receiver').value=p.r;$('amount').value=p.a;$('mAvg').value=p.avg;$('mHops').value=p.h;$('mAge').value=p.age;$('mFlags').value=p.f;pay()}
-
+// ── Pay ──
 async function pay(){
-  if(!account)await init();
-  if(!account)return;
-  $('result').innerHTML='<span class="text-slate-400 font-medium">⏳ scanning…</span>';
-  const res=await api('/scan-transaction',{sender_gmail:account.gmail,receiver_upi:$('receiver').value,amount:+$('amount').value,
-    avg_spend:+$('mAvg').value,downstream_hops:+$('mHops').value,receiver_age_days:+$('mAge').value,past_flags:+$('mFlags').value});
-  if(!res.ok){$('result').innerHTML='<span class="text-rose-500">⚠ '+res.error+'</span>';return}
-  account=res.account; acctChip();
-  const uid=account.uid||account.fake_account_no;
-  $('idBal').textContent='₹'+account.balance.toLocaleString('en-IN');
-  const flagged=(account.past_flags||0)>=5;
-  $('idRisk').innerHTML=flagged?'<span class="text-rose-600">FLAGGED · '+account.past_flags+' blocks</span>':'<span class="text-emerald-600">ACTIVE</span>';
-  const s=res.risk_score,bad=s>40;
-  $('result').innerHTML=bad?`<span class="text-rose-600">✕ BLOCKED — ${s}/100 · balance unchanged</span>`:`<span class="text-emerald-600">✓ APPROVED — ${s}/100</span>`;
-  $('privacy').innerHTML=`Raw: <span class="text-rose-500">${account.gmail} → ${res.receiver_upi}</span><br>↓ stripped → <span class="text-emerald-600 font-semibold">${res.masked_id}</span>`;
-  $('score').textContent=s;$('score').className='text-4xl font-extrabold '+(bad?'text-rose-500':'text-emerald-600');
-  $('bar').style.width=s+'%';$('bar').className='h-full rounded-full transition-all duration-700 '+(bad?'bg-rose-500':'bg-emerald-500');
-  $('rules').innerHTML=res.rules.map(r=>`<div class="flex justify-between rounded-lg px-2 py-1 ${r.triggered?'bg-amber-50 text-amber-700':'text-slate-400'}"><span class="font-semibold">${r.code}</span><span class="font-mono">${r.triggered?'+'+r.points:'—'}</span></div>`).join('');
-  const f=res.features||{};
-  $('liveFeatures').innerHTML=[['avg_spend','₹'+(f.avg_spend??'—')],['balance','₹'+((f.balance??0)/1000).toFixed(1)+'k'],['acct_age',(f.account_age_days??'—')+'d'],['acct_flags',f.account_flags??0],['recv_age',(f.receiver_age_days??'—')+'d'],['recv_txns',f.receiver_txns??0],['txns/hr',f.txns_last_hour??0],['hops',f.downstream_hops??'—'],['recv_flags',f.receiver_flags??0]].map(([k,v])=>`<div class="bg-slate-50 rounded-lg px-2 py-1.5"><p class="text-slate-400">${k}</p><p class="mono font-semibold text-slate-700">${v}</p></div>`).join('');
-  if(bad){lastBlocked=res;$('ovr').classList.remove('hidden');stream(res)}else{$('ovr').classList.add('hidden');$('term').textContent='// approved — AI bypassed';lastBlocked=null}
-}
-
-async function stream(r){
-  $('term').textContent='';
-  if(USE_FUNCTIONS){
-    const res=await api('/stream-ai-report',{masked_id:r.masked_id,risk_score:r.risk_score,flags:r.flags});
-    if(!res.ok){$('term').textContent='[report error: '+(res.error||'unknown')+']';return}
-    const meta=`\n› [${res.provider}${res.model?' · '+res.model:''}] report generated in ${res.gen_time_ms}ms\n`;
-    $('term').textContent=meta;
-    const words=(res.report||'').split(/(?<=\s)/);
-    for(const w of words){$('term').textContent+=w;$('term').scrollTop=$('term').scrollHeight;await new Promise(s=>setTimeout(s,18));}
-    return;
+  if(!account){$('payResult').innerHTML='<p class="text-red-500 text-sm">Please login first</p>';return}
+  const receiver=$('receiver').value.trim();
+  const amount=parseFloat($('amount').value);
+  if(!receiver){$('payResult').innerHTML='<p class="text-red-500 text-sm">Enter receiver UPI</p>';return}
+  if(!amount||amount<=0){$('payResult').innerHTML='<p class="text-red-500 text-sm">Enter valid amount</p>';return}
+  
+  $('payBtn').disabled=true;$('payBtn').textContent='Processing…';
+  $('payResult').innerHTML='<p class="text-gray-500 text-sm">Scanning…</p>';
+  
+  const res=await api('/scan-transaction',{
+    sender_gmail:account.gmail,
+    receiver_upi:receiver,
+    amount:amount
+  });
+  
+  $('payBtn').disabled=false;$('payBtn').textContent='Send Money';
+  
+  if(!res.ok){$('payResult').innerHTML=`<p class="text-red-500 text-sm">${res.error||'Failed'}</p>`;return}
+  
+  account=res.account;
+  updateAccountUI();
+  // Force balance refresh
+  $('accountBalance').textContent='₹'+(+account.balance).toLocaleString('en-IN');
+  $('balanceChip').textContent='₹'+(+account.balance).toLocaleString('en-IN');
+  
+  const score=res.risk_score;
+  const blocked=score>40;
+  
+  // Show risk card
+  $('riskCard').classList.remove('hidden');
+  $('riskScore').textContent=score;
+  $('riskScore').className='text-2xl font-black '+(blocked?'text-red-500':'text-emerald-500');
+  $('riskBar').style.width=score+'%';
+  $('riskBar').className='h-full rounded-full transition-all '+(blocked?'bg-red-500':'bg-emerald-500');
+  $('riskRules').innerHTML=(res.rules||[]).map(r=>`
+    <div class="flex justify-between ${r.triggered?'text-amber-600':'text-gray-400'}">
+      <span>${r.code}</span><span class="mono">${r.triggered?'+'+r.points:'—'}</span>
+    </div>`).join('');
+  
+  if(blocked){
+    $('payResult').innerHTML=`<p class="text-red-500 font-bold">BLOCKED — Score ${score}/100</p>`;
+    // Get AI report
+    const aiRes=await api('/stream-ai-report',{masked_id:res.masked_id,risk_score:score,flags:res.flags});
+    if(aiRes.ok){
+      $('aiCard').classList.remove('hidden');
+      $('aiReport').textContent=aiRes.report||'Analysis complete';
+    }
+    // Show blocked receipt
+    showReceipt(res,false);
+  }else{
+    $('payResult').innerHTML=`<p class="text-emerald-600 font-bold">SUCCESS — ₹${amount.toLocaleString('en-IN')} sent</p>`;
+    $('aiCard').classList.add('hidden');
+    // Show success receipt with both-side confirmation
+    showReceipt(res,true);
+    // Show receiver confirmation (simulated push notification)
+    setTimeout(()=>{
+      showReceiverNotification(res);
+    },500);
   }
-  const resp=await fetch(API_BASE+'/stream-ai-report',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({masked_id:r.masked_id,risk_score:r.risk_score,flags:r.flags})});
-  const rd=resp.body.getReader(),dec=new TextDecoder();let buf='';
-  while(true){const{done,value}=await rd.read();if(done)break;buf+=dec.decode(value,{stream:true});
-    const ps=buf.split('\n\n');buf=ps.pop();
-    for(const p of ps){const l=p.split('\n').find(x=>x.startsWith('data: '));if(!l)continue;
-      const ev=JSON.parse(l.slice(6));if(ev.type==='answer')$('term').textContent+=ev.text;else if(ev.type==='thought')$('term').textContent+='\n› '+ev.text+'\n';}
-    $('term').scrollTop=$('term').scrollHeight;}
+  
+  // Don't clear fields immediately — let user see receipt first
+  setTimeout(()=>{
+    $('receiver').value='';
+    $('amount').value='';
+  },2000);
 }
-async function overrideTx(){if(!lastBlocked)return;await api('/override-transaction',{masked_id:lastBlocked.masked_id});$('ovr').classList.add('hidden');init()}
 
-// ── Transaction History ──
+// ── Receipt ──
+function showReceipt(res,success){
+  const amount=res.amount||0;
+  const maskedId=res.masked_id||'—';
+  const receiver=res.receiver_upi||$('receiver').value||'—';
+  const sender=account?(account.uid||account.fake_account_no):'—';
+  const newBalance=account?account.balance:0;
+  const time=new Date().toLocaleString('en-IN');
+  
+  $('receiptIcon').textContent=success?'✅':'❌';
+  $('receiptTitle').textContent=success?'Payment Successful':'Payment Blocked';
+  $('receiptStatus').textContent=success?'Amount sent and received':'Transaction flagged as fraud';
+  $('receiptAmount').textContent='₹'+amount.toLocaleString('en-IN');
+  $('receiptSender').textContent=sender;
+  $('receiptReceiver').textContent=receiver;
+  $('receiptTxnId').textContent=maskedId;
+  $('receiptTime').textContent=time;
+  $('receiptStatusBadge').textContent=res.status||'APPROVED';
+  $('receiptStatusBadge').className='status-badge '+(success?'status-approved':'status-blocked');
+  $('receiptNewBalance').textContent='₹'+(+newBalance).toLocaleString('en-IN');
+  
+  $('receiptModal').classList.remove('hidden');
+}
+function closeReceipt(){$('receiptModal').classList.add('hidden');}
+function viewHistory(){closeReceipt();showTab('history');}
+
+// ── Receiver Notification (simulated) ──
+function showReceiverNotification(res){
+  const amount=res.amount||0;
+  const receiver=res.receiver_upi||'—';
+  const sender=account?(account.uid||account.fake_account_no):'—';
+  
+  // Create a toast notification at bottom
+  const toast=document.createElement('div');
+  toast.className='fixed bottom-20 left-4 right-4 bg-emerald-500 text-white rounded-2xl p-4 shadow-2xl z-[130] animate-bounce';
+  toast.innerHTML=`
+    <div class="flex items-center gap-3">
+      <span class="text-2xl">💰</span>
+      <div class="flex-1">
+        <p class="font-bold text-sm">Payment Received!</p>
+        <p class="text-xs opacity-90">₹${amount.toLocaleString('en-IN')} from ${sender}</p>
+        <p class="text-xs opacity-75">to ${receiver}</p>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(toast);
+  
+  // Auto-remove after 4 seconds
+  setTimeout(()=>{
+    toast.style.transition='opacity 0.5s';
+    toast.style.opacity='0';
+    setTimeout(()=>toast.remove(),500);
+  },4000);
+}
+
+// ── History ──
 async function loadHistory(){
-  if(!account){await init();if(!account){$('histBody').innerHTML='<tr><td colspan="7" class="text-slate-400">resolve an account on the Pay tab first</td></tr>';return}}
+  if(!account)return;
   const res=await api('/transaction-history',{sender_gmail:account.gmail});
-  if(!res.ok){$('histBody').innerHTML=`<tr><td colspan="7" class="text-rose-500">${res.error||'failed'}</td></tr>`;return}
+  if(!res.ok){$('historyList').innerHTML='<p class="text-red-500">Failed to load</p>';return}
   const txs=res.transactions||[];
-  $('histSub').textContent=`${account.gmail} · ${account.uid||account.fake_account_no} · ${txs.length} transactions`;
-  $('histBody').innerHTML=txs.map(t=>{
-    const d=t.created_at?new Date(t.created_at).toLocaleString('en-IN',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'}):'—';
-    const flags=(t.triggered_rules||t.flags||[]).join(', ')||'—';
-    const st=t.status,cls=st==='APPROVED'?'bg-emerald-50 text-emerald-700':st==='BLOCKED'?'bg-rose-50 text-rose-600':'bg-amber-50 text-amber-700';
-    return `<tr><td class="mono text-slate-500">${t.masked_id}</td><td class="mono text-slate-600">${t.receiver_identifier||t.receiver||''}</td>
-      <td class="text-right mono">₹${(+t.amount).toLocaleString('en-IN')}</td><td class="mono text-slate-500">${t.risk_score}</td>
-      <td><span class="text-[10px] font-bold px-2 py-0.5 rounded-md ${cls}">${st}</span></td>
-      <td class="text-[10px] text-slate-400">${flags}</td><td class="text-slate-400">${d}</td></tr>`;
-  }).join('')||'<tr><td colspan="7" class="text-slate-400">No transactions yet</td></tr>';
+  if(!txs.length){$('historyList').innerHTML='<p class="text-gray-400">No transactions yet</p>';return}
+  
+  // Separate sent and received for clear proof
+  const myUpi=account.sim_upi;
+  const sent=txs.filter(t=>t.sender_account_no===account.uid||t.sender_account_no===(account.uid||account.fake_account_no));
+  const received=txs.filter(t=>t.receiver_identifier===myUpi||t.receiver_upi===myUpi);
+  
+  let html='';
+  
+  if(sent.length){
+    html+='<h4 class="font-bold text-sm mb-2 mt-4">Sent</h4>';
+    html+=sent.map(t=>{
+      const d=t.created_at?new Date(t.created_at).toLocaleString('en-IN',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'}):'—';
+      const status=t.status;
+      const badge=status==='APPROVED'?'status-approved':status==='BLOCKED'?'status-blocked':'status-overridden';
+      return `<div class="tx-item">
+        <div>
+          <p class="font-semibold mono text-sm">${t.masked_id}</p>
+          <p class="text-xs text-gray-500">To: ${t.receiver_identifier||t.receiver||''}</p>
+          <p class="text-xs text-gray-400">${d}</p>
+        </div>
+        <div class="text-right">
+          <p class="font-bold text-red-500">-₹${(+t.amount).toLocaleString('en-IN')}</p>
+          <span class="status-badge ${badge}">${status}</span>
+        </div>
+      </div>`;
+    }).join('');
+  }
+  
+  if(received.length){
+    html+='<h4 class="font-bold text-sm mb-2 mt-6">Received</h4>';
+    html+=received.map(t=>{
+      const d=t.created_at?new Date(t.created_at).toLocaleString('en-IN',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'}):'—';
+      const status=t.status;
+      const badge=status==='APPROVED'?'status-approved':status==='BLOCKED'?'status-blocked':'status-overridden';
+      return `<div class="tx-item">
+        <div>
+          <p class="font-semibold mono text-sm">${t.masked_id}</p>
+          <p class="text-xs text-gray-500">From: ${t.sender_account_no||'—'}</p>
+          <p class="text-xs text-gray-400">${d}</p>
+        </div>
+        <div class="text-right">
+          <p class="font-bold text-emerald-600">+₹${(+t.amount).toLocaleString('en-IN')}</p>
+          <span class="status-badge ${badge}">${status}</span>
+        </div>
+      </div>`;
+    }).join('');
+  }
+  
+  $('historyList').innerHTML=html||'<p class="text-gray-400">No transactions yet</p>';
 }
 
-// ── Admin Control ──
+// ── Admin ──
 async function loadAdmin(){
   const res=await api('/admin/accounts',{});
-  if(!res.ok){$('adminStats').innerHTML=`<div class="card p-4 text-rose-500 text-sm col-span-4">${res.error||'admin endpoint failed'}</div>`;return}
-  const t=res.totals||{},ps=res.pool_stats||{};
-  const stat=(label,val,sub,color)=>`<div class="card p-4"><p class="label">${label}</p><p class="text-2xl font-extrabold ${color||'text-slate-900'}">${val}</p><p class="text-[10px] text-slate-400 mt-1">${sub}</p></div>`;
-  $('adminStats').innerHTML=
-    stat('Accounts',t.accounts??0,'gmail anchors registered','text-slate-900')+
-    stat('UIDs Claimed',`${ps.taken??0} / ${ps.total??50}`,'of the login pool','text-emerald-600')+
-    stat('Transactions',t.transactions??0,'across all accounts','text-slate-900')+
-    stat('Blocked',t.blocked??0,'fraud attempts halted','text-rose-600');
-
+  if(!res.ok){$('uidGrid').innerHTML='<p class="text-red-500 text-sm">Failed to load</p>';return}
+  
+  const t=res.totals||{};
+  const ps=res.pool_stats||{};
+  $('statAccounts').textContent=t.accounts??0;
+  $('statUids').textContent=`${ps.taken??0}/${ps.total??50}`;
+  $('statTxns').textContent=t.transactions??0;
+  $('statBlocked').textContent=t.blocked??0;
+  
+  // UID grid with gmail for taken
   const mine=account?(account.uid||account.fake_account_no):null;
-  $('poolLegend').textContent=`${ps.taken??0} taken · ${ps.free??0} free`;
-  $('poolGrid').innerHTML=(res.pool||[]).map(p=>{
+  $('uidGrid').innerHTML=(res.pool||[]).map(p=>{
     const isMine=p.claimed&&p.uid===mine;
-    const cls=p.claimed?(isMine?'taken mine':'taken'):'free';
-    const tip=p.claimed?`${p.uid} → ${p.gmail}`:p.uid;
-    return `<div class="uidchip ${cls}" title="${tip}">${p.uid.replace('FG-','')}</div>`;
+    const cls=p.claimed?(isMine?'taken':'taken'):'free';
+    const tip=p.claimed?`${p.uid}\n${p.gmail}`:p.uid;
+    return `<div class="uid-chip ${cls}" title="${tip.replace(/\n/g,' ')}">${p.uid.replace('FG-','')}</div>`;
   }).join('');
-
-  $('adminBody').innerHTML=(res.accounts||[]).map(a=>{
+  
+  // Accounts table
+  $('accountsTable').innerHTML=(res.accounts||[]).map(a=>{
     const uid=a.uid||a.fake_account_no||'—';
     const flags=a.past_flags??0;
-    const risk=(a.risk_status||(flags>=5?'FLAGGED':'ACTIVE'));
-    return `<tr><td class="mono text-slate-600">${a.gmail||'—'}</td><td class="mono font-semibold text-slate-800">${uid}</td>
-      <td class="text-right mono">₹${(+a.balance||0).toLocaleString('en-IN')}</td>
-      <td class="text-right mono text-slate-500">₹${(+a.avg_spend||0).toLocaleString('en-IN')}</td>
-      <td class="text-right mono ${flags?'text-rose-500 font-bold':'text-slate-400'}">${flags}</td>
-      <td><span class="text-[10px] font-bold px-2 py-0.5 rounded-md ${risk==='FLAGGED'?'bg-rose-50 text-rose-600':'bg-emerald-50 text-emerald-700'}">${risk}</span></td>
-      <td class="text-right mono text-slate-500">${a.tx_count??a.txns??'—'}</td>
-      <td class="text-right mono ${a.blocked_count?'text-rose-500 font-bold':'text-slate-400'}">${a.blocked_count??'—'}</td></tr>`;
-  }).join('')||'<tr><td colspan="8" class="text-slate-400">No accounts registered yet</td></tr>';
+    return `<tr class="border-b border-gray-100">
+      <td class="py-2 mono text-xs">${a.gmail||'—'}</td>
+      <td class="py-2 mono font-semibold">${uid}</td>
+      <td class="py-2 text-right mono">₹${(+a.balance||0).toLocaleString('en-IN')}</td>
+      <td class="py-2 text-right mono ${flags?'text-red-500 font-bold':'text-gray-400'}">${flags}</td>
+    </tr>`;
+  }).join('')||'<tr><td colspan="4" class="py-4 text-gray-400">No accounts</td></tr>';
 }
 
-// ── UPI QR + camera scanner (cleancredit-style full-screen flow) ──
-let scanStream=null, scanRAF=null, scanBusy=false;
-
+// ── QR ──
 function upiLink(pa,pn,am){
   let u=`upi://pay?pa=${encodeURIComponent(pa)}&pn=${encodeURIComponent(pn||'FraudGuard')}`;
   if(am)u+=`&am=${am}`;
   return u;
 }
+
 function showMyQR(){
-  if(!account){$('result').innerHTML='<span class="text-amber-600">resolve an account first</span>';return}
-  const upi=account.sim_upi, uid=account.uid||account.fake_account_no;
-  $('qrTitle').textContent='My UPI QR — receive money';
+  if(!account){$('payResult').innerHTML='<p class="text-amber-600 text-sm">Login first</p>';return}
+  const upi=account.sim_upi;
+  const uid=account.uid||account.fake_account_no;
   $('qrSub').textContent=`${uid} · ${upi}`;
   const box=$('qrBox');box.innerHTML='';
-  new QRCode(box,{text:upiLink(upi,uid),width:200,height:200,colorDark:'#0f172a',colorLight:'#ffffff',correctLevel:QRCode.CorrectLevel.M});
+  new QRCode(box,{text:upiLink(upi,uid),width:200,height:200,colorDark:'#0f172a',colorLight:'#ffffff'});
   $('qrModal').classList.remove('hidden');
 }
 function closeQR(){$('qrModal').classList.add('hidden');}
 
+// ── Scanner ──
+let scanStream=null, scanRAF=null, scanBusy=false;
+
 async function openScanner(){
-  $('scanOverlay').classList.remove('hidden');$('scanOverlay').classList.add('flex');
+  $('scanOverlay').classList.remove('hidden');
   try{
     scanStream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}});
     const v=$('scanVideo');v.srcObject=scanStream;await v.play();
     scanLoop();
-  }catch(e){scanResultCard(false,'Camera Error','Could not access camera. Check permissions.\n'+e.message);}
+  }catch(e){scanResult(false,'Camera Error','Could not access camera.\n'+e.message);}
 }
-function closeScanner(){stopScan();$('scanOverlay').classList.add('hidden');$('scanOverlay').classList.remove('flex');}
+function closeScanner(){stopScan();$('scanOverlay').classList.add('hidden');}
 function stopScan(){
   if(scanRAF)cancelAnimationFrame(scanRAF);scanRAF=null;
   if(scanStream){scanStream.getTracks().forEach(t=>t.stop());scanStream=null;}
@@ -511,7 +687,7 @@ function decodeFrame(){
   const c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;
   const ctx=c.getContext('2d');ctx.drawImage(v,0,0);
   const img=ctx.getImageData(0,0,c.width,c.height);
-  const code=jsQR(img.data,img.width,img.height,{inversionAttempts:'attemptBoth'});
+  const code=jsQR(img.data,img.width,img.height);
   return code?code.data:null;
 }
 function scanLoop(){
@@ -524,59 +700,51 @@ async function captureScan(){
   if(scanBusy)return;
   const data=decodeFrame();
   if(data)handleScanData(data);
-  else scanResultCard(false,'No QR Found','Could not decode a QR code.\nHold steady inside the frame and retry.');
+  else scanResult(false,'No QR Found','Could not decode.\nHold steady and retry.');
 }
 async function handleScanData(data){
   scanBusy=true;stopScan();
   $('analyzeOverlay').classList.remove('hidden');
-  await new Promise(r=>setTimeout(r,900)); // "AI" beat, mirrors cleancredit analyzing overlay
+  await new Promise(r=>setTimeout(r,900));
   $('analyzeOverlay').classList.add('hidden');
   const m=data.match(/[?&]pa=([^&]+)/);
   if(m){
     const pa=decodeURIComponent(m[1]);
     const am=data.match(/[?&]am=([\d.]+)/);
     const pn=data.match(/[?&]pn=([^&]+)/);
+    // Fill receiver and show confirmation
     $('receiver').value=pa;
     if(am)$('amount').value=am[1];
-    scanResultCard(true,'QR Decoded','Receiver: '+pa+(pn?'\nPayee: '+decodeURIComponent(pn[1]||pn[0]):''),true);
+    // Show scanned receiver info
+    $('payResult').innerHTML=`<div class="bg-emerald-50 rounded-xl p-3 mb-3">
+      <p class="text-xs text-emerald-700 font-semibold mb-1">Scanned Payee</p>
+      <p class="font-mono font-bold">${pa}</p>
+      ${pn?`<p class="text-xs text-gray-600">${decodeURIComponent(pn[1]||pn[0])}</p>`:''}
+      ${am?`<p class="text-sm font-bold text-emerald-600 mt-1">₹${am[1]}</p>`:''}
+    </div>
+    <p class="text-sm text-gray-600 mb-2">Enter amount and tap Send Money</p>`;
+    scanResult(true,'QR Scanned','Receiver: '+pa+(pn?'\nPayee: '+decodeURIComponent(pn[1]||pn[0]):''),true);
   }else{
-    scanResultCard(false,'Not a UPI QR','Scanned data is not a upi:// payment link.\n'+data.slice(0,80));
+    scanResult(false,'Not UPI QR','Scanned data is not a payment link.');
   }
   scanBusy=false;
 }
-function scanResultCard(ok,title,msg,fillForm){
-  $('scanResultIcon').textContent=ok?'✅':'⚠️';
-  $('scanResultIcon').className='text-6xl mb-6 '+(ok?'':'grayscale');
-  $('scanResultTitle').textContent=title;
-  $('scanResultTitle').className='text-2xl font-black mb-3 uppercase italic tracking-tight '+(ok?'text-emerald-400':'text-rose-400');
-  $('scanResultCard').className='w-full max-w-sm p-10 rounded-[2.5rem] border-4 text-center shadow-2xl bg-slate-900 '+(ok?'border-emerald-500':'border-rose-500');
-  $('scanResultMsg').textContent=msg;
-  $('scanResult').classList.remove('hidden');
-  if(ok&&fillForm){closeScanner();showTab('pay');
-    $('result').innerHTML='<span class="text-emerald-600">✓ QR scanned — receiver filled</span>';}
+function scanResult(ok,title,msg,fillForm){
+  $('resultIcon').textContent=ok?'✅':'⚠️';
+  $('resultTitle').textContent=title;
+  $('resultTitle').className='text-2xl font-black mb-3 uppercase italic '+(ok?'text-emerald-400':'text-rose-400');
+  $('resultInner').className='result-inner '+(ok?'':'error');
+  $('resultMsg').textContent=msg;
+  $('resultOverlay').classList.remove('hidden');
+  if(ok&&fillForm){closeScanner();showTab('pay');}
+  else if(ok){closeScanner();showTab('pay');} // Still go to pay tab to enter amount
   else closeScanner();
 }
 
-function renderQrRegistry(){
-  $('qrRegistry').innerHTML=PAYEES.map((p,i)=>`
-    <button onclick="payPayee(${i})" class="border rounded-xl p-3 text-center hover:border-emerald-300 hover:bg-emerald-50/40 transition ${p.risky?'border-rose-200 bg-rose-50/30':'border-slate-200 bg-white'}">
-      <div id="qr-${i}" class="flex justify-center mb-2"></div>
-      <p class="text-[11px] font-bold ${p.risky?'text-rose-600':'text-slate-700'}">${p.name}</p>
-      <p class="text-[9px] mono text-slate-400 truncate">${p.upi}</p>
-    </button>`).join('');
-  PAYEES.forEach((p,i)=>{
-    try{new QRCode($('qr-'+i),{text:upiLink(p.upi,p.name),width:72,height:72,colorDark:p.risky?'#e11d48':'#0f172a',colorLight:'#ffffff',correctLevel:QRCode.CorrectLevel.M});}catch(e){}
-  });
-}
-function payPayee(i){
-  const p=PAYEES[i];
-  $('receiver').value=p.upi;
-  if(p.risky){$('amount').value=20000;$('mAvg').value=1200;$('mHops').value=6;$('mAge').value=2;$('mFlags').value=3;}
-  else{$('amount').value='';$('mAvg').value=1200;$('mHops').value=1;$('mAge').value=400;$('mFlags').value=0;}
-  $('result').innerHTML=`<span class="text-slate-500">payee selected: ${p.name} — enter amount & authorize</span>`;
-}
-
-window.addEventListener('DOMContentLoaded',()=>{ping();loadUidOptions();renderQrRegistry();init()});
+// ── Init ──
+window.addEventListener('DOMContentLoaded',()=>{
+  loadUidOptions();
+});
 </script>
 </body>
 </html>

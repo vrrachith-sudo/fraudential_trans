@@ -367,6 +367,39 @@ async function historyTransactions(uid, limit = 500) {
       flags: d.flags || d.triggered_rules || [],
       ai_summary: d.ai_summary || null,
       created_at: d.created_at,
+      sender_account_no: d.sender_account_no || d.uid || '',
+      receiver_identifier: d.receiver_upi || d.receiver_identifier || '',
+    }));
+}
+
+async function transactionsByReceiver(receiverUpi, limit = 500) {
+  const store = await getStore();
+  if (!store) {
+    return [..._mem.txns.values()]
+      .filter(t => t.receiver_upi === receiverUpi || t.receiver_identifier === receiverUpi)
+      .sort((a, b) => (b.created_at || 0) - (a.created_at || 0))
+      .slice(0, limit)
+      .map(d => ({
+        masked_id: d.masked_id,
+        receiver: d.receiver_upi || d.receiver_identifier || '',
+        amount: d.amount, risk_score: d.risk_score, status: d.status,
+        flags: d.flags || d.triggered_rules || [],
+        ai_summary: d.ai_summary || null,
+        created_at: d.created_at,
+        sender_account_no: d.sender_account_no || d.uid || '',
+      }));
+  }
+  const docs = await store.queryDocs('transactions', [['receiver_upi', '==', receiverUpi]], null, limit);
+  return docs
+    .sort((a, b) => (b.created_at || 0) - (a.created_at || 0))
+    .map(d => ({
+      masked_id: d.masked_id,
+      receiver: d.receiver_upi || d.receiver_identifier || '',
+      amount: d.amount, risk_score: d.risk_score, status: d.status,
+      flags: d.flags || d.triggered_rules || [],
+      ai_summary: d.ai_summary || null,
+      created_at: d.created_at,
+      sender_account_no: d.sender_account_no || d.uid || '',
     }));
 }
 
@@ -710,11 +743,11 @@ async function adminAccounts() {
 }
 
 module.exports = {
-  getStore, storeMode, sha256, normGmail, envKey, genUid, genMaskedId,
-  getOrCreateAccount, findAccount, getAccountById, accountIdOf,
+  getStore, storeMode, sha256, normGmail, envKey, genUid, genMaskedId, simUpiOf,
+  getOrCreateAccount, findAccount, findAccountByUpi, getAccountById, accountIdOf,
   recordApproved, recordBlocked, recentTransactions,
   getTxnByMasked, overrideTxn, evaluate, RULES: RULE_DEFS, THRESHOLD,
   blockedCount, txnsSince, receiverStats, pseudoReceiverAgeDays,
-  txnCount, seedHistory, accountTxns, adminAccounts, historyTransactions,
+  txnCount, seedHistory, accountTxns, adminAccounts, historyTransactions, transactionsByReceiver,
   generateReport, json, accountPayload,
 };

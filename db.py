@@ -316,6 +316,27 @@ def get_all_transactions(account_id: int):
             d["triggered_rules"] = json.loads(d.pop("triggered_rules_json") or "[]")
         except Exception:
             d["triggered_rules"] = []
+        # Ensure sender_account_no is present for frontend display
+        if "sender_account_no" not in d:
+            d["sender_account_no"] = d.get("fake_account_no", "")
+        out.append(d)
+    return out
+
+
+def get_transactions_by_receiver(receiver_upi: str):
+    """Get all transactions where this UPI is the receiver (for P2P received view)."""
+    rows = _conn().execute(
+        "SELECT * FROM transactions WHERE receiver_identifier=? ORDER BY created_at DESC",
+        (receiver_upi,),
+    ).fetchall()
+    import json
+    out = []
+    for r in rows:
+        d = dict(r)
+        try:
+            d["triggered_rules"] = json.loads(d.pop("triggered_rules_json") or "[]")
+        except Exception:
+            d["triggered_rules"] = []
         out.append(d)
     return out
 

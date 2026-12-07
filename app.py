@@ -466,10 +466,23 @@ def transaction_history():
     account = db.find_account(sender)
     if not account:
         return jsonify({"ok": False, "error": "account_not_found"}), 404
+    
+    # Get all transactions for this account (sent)
+    sent_txs = db.get_all_transactions(account["id"])
+    
+    # Get transactions where this account is the receiver (received)
+    # For P2P: receiver_identifier matches sim_upi
+    received_txs = db.get_transactions_by_receiver(account["sim_upi"])
+    
+    # Combine and deduplicate by masked_id
+    all_txs = {t["masked_id"]: t for t in sent_txs + received_txs}
+    combined = list(all_txs.values())
+    combined.sort(key=lambda x: x["created_at"], reverse=True)
+    
     return jsonify({
         "ok": True,
         "account": _account_payload(account),
-        "transactions": db.get_all_transactions(account["id"]),
+        "transactions": combined,
     })
 
 
