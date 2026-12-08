@@ -656,7 +656,7 @@ function evaluate(f) {
 const NVIDIA_URL = 'https://integrate.api.nvidia.com/v1/chat/completions';
 const NVIDIA_MODELS = ['meta/llama-3.3-70b-instruct', 'meta/llama-3.1-405b-instruct', 'deepseek-ai/deepseek-r1'];
 const GROQ_URL = 'https://api.groq.com/openai/v1/chat/completions';
-const GROQ_MODELS = ['llama-3.3-70b-versatile', 'openai/gpt-oss-120b', 'llama-3.1-8b-instant'];
+const GROQ_MODELS = ['openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'llama-3.1-8b-instant'];
 const GEMINI_MODELS = ['gemini-2.5-flash', 'gemini-2.0-flash'];
 
 function buildPrompt(maskedId, score, flags, ctx = {}) {
