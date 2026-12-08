@@ -66,7 +66,10 @@
       <h1 class="text-lg font-black" style="background:linear-gradient(90deg,#10b981,#059669);-webkit-background-clip:text;-webkit-text-fill-color:transparent">FraudGuard AI</h1>
       <p class="text-xs text-gray-500 uppercase tracking-widest">UPI Payment</p>
     </div>
-    <div id="balanceChip" class="balance-display hidden"></div>
+    <div class="flex items-center gap-2">
+      <button onclick="refreshAccount(this)" title="Refresh balance & data" class="w-8 h-8 rounded-full bg-gray-100 hover:bg-emerald-50 flex items-center justify-center text-gray-500 hover:text-emerald-600 transition text-sm font-bold">↻</button>
+      <div id="balanceChip" class="balance-display hidden"></div>
+    </div>
   </div>
 </div>
 
@@ -299,6 +302,29 @@
   </div>
 </div>
 
+<!-- AI Verification Overlay — runs after EVERY payment -->
+<div id="aiOverlay" class="result-card hidden">
+  <div id="aiInner" class="result-inner" style="border-color:#6366f1">
+    <div class="flex items-center justify-center gap-3 mb-4">
+      <div class="w-10 h-10 rounded-full bg-indigo-500/20 flex items-center justify-center text-2xl">🤖</div>
+      <div class="text-left">
+        <h2 class="text-lg font-black uppercase tracking-widest">FraudGuard AI</h2>
+        <p class="text-[10px] text-gray-400 uppercase tracking-widest">Post-Payment Verification</p>
+      </div>
+    </div>
+    <div id="aiScanAnim" class="mb-4">
+      <div class="w-12 h-12 mx-auto border-4 border-indigo-400 border-t-transparent rounded-full animate-spin"></div>
+      <p class="text-xs text-gray-400 mt-2 text-center">Analyzing transaction against account history…</p>
+    </div>
+    <div id="aiBody" class="hidden text-left">
+      <div id="aiVerdict" class="text-center mb-4"></div>
+      <div id="aiChecks" class="space-y-1.5 text-xs mb-3"></div>
+      <div id="aiNarrative" class="hidden bg-gray-800/60 rounded-xl p-3 text-xs text-gray-300 whitespace-pre-line"></div>
+    </div>
+    <button id="aiCloseBtn" onclick="closeAiOverlay()" class="hidden w-full py-3 rounded-xl font-black uppercase tracking-widest bg-indigo-500 text-white">Got it</button>
+  </div>
+</div>
+
 <!-- Transaction Receipt Modal -->
 <div id="receiptModal" class="modal hidden" onclick="if(event.target===this)closeReceipt()">
   <div class="modal-card" style="max-width:400px">
@@ -473,30 +499,111 @@ async function pay(){
   
   if(blocked){
     $('payResult').innerHTML=`<p class="text-red-500 font-bold">BLOCKED — Score ${score}/100</p>`;
-    // Get AI report
-    const aiRes=await api('/stream-ai-report',{masked_id:res.masked_id,risk_score:score,flags:res.flags});
-    if(aiRes.ok){
-      $('aiCard').classList.remove('hidden');
-      $('aiReport').textContent=aiRes.report||'Analysis complete';
-    }
-    // Show blocked receipt
-    showReceipt(res,false);
+    $('aiCard').classList.remove('hidden');
+    $('aiReport').textContent='Generating forensic analysis…';
   }else{
     $('payResult').innerHTML=`<p class="text-emerald-600 font-bold">SUCCESS — ₹${amount.toLocaleString('en-IN')} sent</p>`;
     $('aiCard').classList.add('hidden');
-    // Show success receipt with both-side confirmation
-    showReceipt(res,true);
-    // Show receiver confirmation (simulated push notification)
-    setTimeout(()=>{
-      showReceiverNotification(res);
-    },500);
   }
-  
-  // Don't clear fields immediately — let user see receipt first
-  setTimeout(()=>{
-    $('receiver').value='';
-    $('amount').value='';
-  },2000);
+
+  // AI verification overlay runs after EVERY payment, then receipt
+  runAiVerification(res, ()=>{
+    if(blocked){
+      showReceipt(res,false);
+    }else{
+      showReceipt(res,true);
+      setTimeout(()=>showReceiverNotification(res),500);
+    }
+    setTimeout(()=>{
+      $('receiver').value='';$('amount').value='';
+      $('riskCard').classList.add('hidden');
+    },1500);
+  });
+}
+
+// ── AI Verification Overlay (after every payment) ──
+let aiTimer=null;
+async function runAiVerification(res,onDone){
+  $('aiOverlay').classList.remove('hidden');
+  $('aiScanAnim').classList.remove('hidden');
+  $('aiBody').classList.add('hidden');
+  $('aiCloseBtn').classList.add('hidden');
+  $('aiNarrative').classList.add('hidden');
+  $('aiInner').style.borderColor='#6366f1';
+
+  await new Promise(r=>setTimeout(r,1100)); // analysis beat
+
+  $('aiScanAnim').classList.add('hidden');
+  $('aiBody').classList.remove('hidden');
+
+  const score=res.risk_score||0, blocked=score>40;
+  const rules=res.rules||[];
+  const f=res.features||{};
+
+  $('aiVerdict').innerHTML = blocked
+    ? `<span class="text-rose-400 font-black text-lg">⚠ SUSPICIOUS — ACCOUNT FLAGGED</span>
+       <p class="text-xs text-gray-400 mt-1">Score ${score}/100 exceeded safety threshold 40</p>`
+    : `<span class="text-emerald-400 font-black text-lg">✓ ACCOUNT VERIFIED</span>
+       <p class="text-xs text-gray-400 mt-1">Not suspicious — transaction is within normal limits</p>`;
+
+  // Rule-by-rule verification lines — live data, zero AI tokens needed
+  $('aiChecks').innerHTML = rules.map(r=>`
+    <div class="flex justify-between rounded-lg px-2.5 py-1.5 ${r.triggered?'bg-rose-500/10 text-rose-300':'bg-emerald-500/10 text-emerald-300'}">
+      <span class="font-semibold">${r.code}</span>
+      <span class="mono text-[10px]">${r.triggered?'TRIGGERED +'+r.points:'PASS'}</span>
+    </div>`).join('') + `
+    <div class="flex justify-between rounded-lg px-2.5 py-1.5 bg-slate-500/10 text-slate-300">
+      <span class="font-semibold">LIVE SIGNALS</span>
+      <span class="mono text-[10px]">avg ₹${f.avg_spend??'—'} · bal ₹${f.balance??'—'} · flags ${f.account_flags??0} · recv_txns ${f.receiver_txns??0}</span>
+    </div>`;
+
+  if(blocked){
+    $('aiInner').style.borderColor='#ef4444';
+    $('aiCloseBtn').classList.remove('hidden');
+    // Real AI forensic narrative — tiny payload (masked id + score + flags + 3 numbers)
+    try{
+      const payload={masked_id:res.masked_id,risk_score:score,flags:res.flags,
+        amount:f.amount??res.amount,avg_spend:f.avg_spend,balance:f.balance};
+      let report=null;
+      if(USE_FUNCTIONS){
+        const ai=await api('/stream-ai-report',payload);
+        if(ai&&ai.ok)report=ai.report;
+      }else{
+        // Flask SSE path — accumulate answer tokens
+        const resp=await fetch(API_BASE+'/stream-ai-report',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+        const rd=resp.body.getReader(),dec=new TextDecoder();let buf='';
+        while(true){const{done,value}=await rd.read();if(done)break;buf+=dec.decode(value,{stream:true});
+          const ps=buf.split('\n\n');buf=ps.pop();
+          for(const p of ps){const l=p.split('\n').find(x=>x.startsWith('data: '));if(!l)continue;
+            try{const ev=JSON.parse(l.slice(6));if(ev.type==='answer')report=(report||'')+ev.text;}catch(e){}}}
+      }
+      if(report){
+        $('aiNarrative').classList.remove('hidden');
+        $('aiNarrative').textContent='› '+report;
+        $('aiReport').textContent=report;
+        $('aiCard').classList.remove('hidden');
+      }
+    }catch(e){}
+    aiTimer=setTimeout(()=>{closeAiOverlay();onDone&&onDone()},15000); // suspicious stays longer
+  }else{
+    aiTimer=setTimeout(()=>{closeAiOverlay();onDone&&onDone()},4000); // clean auto-hides
+  }
+}
+function closeAiOverlay(){clearTimeout(aiTimer);$('aiOverlay').classList.add('hidden');}
+
+// ── Balance refresh ──
+async function refreshAccount(btn){
+  if(!account)return;
+  if(btn){btn.textContent='…';setTimeout(()=>btn.textContent='↻',800);}
+  const res=await api('/account/init',{gmail:account.gmail});
+  if(res&&res.ok){
+    account=res.account;updateAccountUI();
+    const chip=$('balanceChip');
+    chip.style.transform='scale(1.2)';chip.style.transition='transform .2s';
+    setTimeout(()=>chip.style.transform='',250);
+    if(currentTab==='history')loadHistory();
+    if(currentTab==='admin')loadAdmin();
+  }
 }
 
 // ── Receipt ──

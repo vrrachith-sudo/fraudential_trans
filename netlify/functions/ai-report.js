@@ -13,11 +13,15 @@ exports.handler = async (event) => {
   const flags = Array.isArray(body.flags) ? body.flags : [];
   if (!maskedId) return L.json(400, { ok: false, error: 'masked_id_required' });
 
-  const txn = await L.getTxnByMasked(maskedId);
-  if (txn && txn.status === 'APPROVED') return L.json(400, { ok: false, error: 'transaction_not_blocked' });
+  // Tiny numeric context only — amount/avg/balance, no PII, keeps tokens cheap
+  const ctx = {};
+  for (const k of ['amount', 'avg_spend', 'balance']) {
+    const v = parseFloat(body[k]);
+    if (isFinite(v)) ctx[k] = v;
+  }
 
   const t0 = Date.now();
-  const result = await L.generateReport(maskedId, score, flags);
+  const result = await L.generateReport(maskedId, score, flags, ctx);
   return L.json(200, {
     ok: true, masked_id: maskedId, risk_score: score, flags,
     provider: result.provider, model: result.model,

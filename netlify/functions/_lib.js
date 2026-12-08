@@ -659,9 +659,13 @@ const GROQ_URL = 'https://api.groq.com/openai/v1/chat/completions';
 const GROQ_MODELS = ['llama-3.3-70b-versatile', 'openai/gpt-oss-120b', 'llama-3.1-8b-instant'];
 const GEMINI_MODELS = ['gemini-2.5-flash', 'gemini-2.0-flash'];
 
-function buildPrompt(maskedId, score, flags) {
-  return `You are an autonomous bank cyber-analyst for FraudGuard AI middleware.\n` +
-    `A transaction ${maskedId} scored ${score}/100 risk and triggered rules: ${flags.length ? flags.join(', ') : 'none'}.\n` +
+function buildPrompt(maskedId, score, flags, ctx = {}) {
+  let p = `You are an autonomous bank cyber-analyst for FraudGuard AI middleware.\n` +
+    `A transaction ${maskedId} scored ${score}/100 risk and triggered rules: ${flags.length ? flags.join(', ') : 'none'}.\n`;
+  if (ctx.amount != null) {
+    p += `Context: amount=₹${ctx.amount}, avg_spend=₹${ctx.avg_spend ?? 'n/a'}, balance=₹${ctx.balance ?? 'n/a'}.\n`;
+  }
+  return p +
     `Write a concise forensic report with EXACTLY two sections:\n` +
     `FORENSIC DEDUCTION: one sharp sentence connecting the triggered flags.\n` +
     `RECOMMENDED ACTION: two concise sentences recommending account freeze and compliance escalation.\n` +
@@ -719,8 +723,8 @@ async function tryGemini(models, apiKey, prompt) {
   return null;
 }
 
-async function generateReport(maskedId, score, flags) {
-  const prompt = buildPrompt(maskedId, score, flags);
+async function generateReport(maskedId, score, flags, ctx = {}) {
+  const prompt = buildPrompt(maskedId, score, flags, ctx);
   const chain = [
     ['nvidia', 'NVIDIA_API_KEY', () => tryOpenAICompat(NVIDIA_URL, NVIDIA_MODELS, envKey('NVIDIA_API_KEY'), 'nvidia', prompt)],
     ['groq', 'GROQ_API_KEY', () => tryOpenAICompat(GROQ_URL, GROQ_MODELS, envKey('GROQ_API_KEY'), 'groq', prompt)],
