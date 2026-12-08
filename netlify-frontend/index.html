@@ -522,8 +522,22 @@ async function pay(){
 }
 
 // ── AI Verification Overlay (after every payment) ──
-let aiTimer=null;
+let aiTimer=null, aiDoneCb=null, aiTypeToken=0;
+function closeAiOverlay(){
+  clearTimeout(aiTimer);aiTypeToken++;
+  $('aiOverlay').classList.add('hidden');
+  const cb=aiDoneCb;aiDoneCb=null;cb&&cb();
+}
+async function typeInto(el,text){
+  const tok=++aiTypeToken;el.textContent='';
+  for(let i=0;i<text.length;i+=3){
+    if(tok!==aiTypeToken)return;
+    el.textContent+=text.slice(i,i+3);
+    await new Promise(r=>setTimeout(r,14));
+  }
+}
 async function runAiVerification(res,onDone){
+  aiDoneCb=onDone;
   $('aiOverlay').classList.remove('hidden');
   $('aiScanAnim').classList.remove('hidden');
   $('aiBody').classList.add('hidden');
@@ -564,10 +578,10 @@ async function runAiVerification(res,onDone){
     try{
       const payload={masked_id:res.masked_id,risk_score:score,flags:res.flags,
         amount:f.amount??res.amount,avg_spend:f.avg_spend,balance:f.balance};
-      let report=null;
+      let report=null,viaTag='';
       if(USE_FUNCTIONS){
         const ai=await api('/stream-ai-report',payload);
-        if(ai&&ai.ok)report=ai.report;
+        if(ai&&ai.ok){report=ai.report;if(ai.provider)viaTag=`\n\n— via ${ai.provider}${ai.model?' · '+ai.model:''} —`;}
       }else{
         // Flask SSE path — accumulate answer tokens
         const resp=await fetch(API_BASE+'/stream-ai-report',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
@@ -579,17 +593,23 @@ async function runAiVerification(res,onDone){
       }
       if(report){
         $('aiNarrative').classList.remove('hidden');
-        $('aiNarrative').textContent='› '+report;
         $('aiReport').textContent=report;
         $('aiCard').classList.remove('hidden');
+        // Live typing effect — overlay stays until user presses "Got it"
+        typeInto($('aiNarrative'),'› '+report+viaTag);
+      }else{
+        typeInto($('aiNarrative'),'› Forensic analysis unavailable — deterministic rule verdict stands.');
+        $('aiNarrative').classList.remove('hidden');
       }
-    }catch(e){}
-    aiTimer=setTimeout(()=>{closeAiOverlay();onDone&&onDone()},15000); // suspicious stays longer
+    }catch(e){
+      $('aiNarrative').classList.remove('hidden');
+      typeInto($('aiNarrative'),'› Forensic analysis unavailable — deterministic rule verdict stands.');
+    }
+    // Suspicious: stays open until user presses "Got it" (closeAiOverlay fires onDone)
   }else{
-    aiTimer=setTimeout(()=>{closeAiOverlay();onDone&&onDone()},4000); // clean auto-hides
+    aiTimer=setTimeout(closeAiOverlay,4000); // clean auto-hides, then receipt
   }
 }
-function closeAiOverlay(){clearTimeout(aiTimer);$('aiOverlay').classList.add('hidden');}
 
 // ── Balance refresh ──
 async function refreshAccount(btn){

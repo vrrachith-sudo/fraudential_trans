@@ -1,6 +1,6 @@
 // FraudGuard AI — shared backend library for Netlify Functions.
 // Firestore is the system of record in production (SQLite is local-dev only).
-// AI provider cascade: NVIDIA → Groq → Gemini → deterministic offline fallback.
+// AI provider cascade: Groq → Gemini → NVIDIA → deterministic offline fallback.
 // All AI calls happen server-side; keys live in Netlify env vars, never in the browser.
 //
 // Firestore access modes (auto-detected):
@@ -654,10 +654,10 @@ function evaluate(f) {
 
 // ── AI provider cascade: NVIDIA → Groq → Gemini → offline ──
 const NVIDIA_URL = 'https://integrate.api.nvidia.com/v1/chat/completions';
-const NVIDIA_MODELS = ['meta/llama-3.3-70b-instruct', 'meta/llama-3.1-405b-instruct', 'deepseek-ai/deepseek-r1'];
+const NVIDIA_MODELS = ['meta/llama-3.1-8b-instruct', 'meta/llama-3.1-70b-instruct', 'mistralai/mistral-small-3.1-24b-instruct', 'qwen/qwen2.5-72b-instruct'];
 const GROQ_URL = 'https://api.groq.com/openai/v1/chat/completions';
 const GROQ_MODELS = ['openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'llama-3.1-8b-instant'];
-const GEMINI_MODELS = ['gemini-2.5-flash', 'gemini-2.0-flash'];
+const GEMINI_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash-lite'];
 
 function buildPrompt(maskedId, score, flags, ctx = {}) {
   let p = `You are an autonomous bank cyber-analyst for FraudGuard AI middleware.\n` +
@@ -741,16 +741,17 @@ function aiKey(provider) {
   return '';
 }
 
-async function generateReport(maskedId, score, flags, ctx = {}) {
+async function generateReport(maskedId, score, flags, ctx = {}, opts = {}) {
   const prompt = buildPrompt(maskedId, score, flags, ctx);
   const attempts = [];
   const keys_present = {};
   for (const name of ['nvidia', 'groq', 'gemini']) keys_present[name] = !!aiKey(name);
-  const chain = [
-    ['nvidia', () => tryOpenAICompat(NVIDIA_URL, NVIDIA_MODELS, aiKey('nvidia'), 'nvidia', prompt, attempts)],
+  const all = [
     ['groq', () => tryOpenAICompat(GROQ_URL, GROQ_MODELS, aiKey('groq'), 'groq', prompt, attempts)],
     ['gemini', () => tryGemini(GEMINI_MODELS, aiKey('gemini'), prompt, attempts)],
+    ['nvidia', () => tryOpenAICompat(NVIDIA_URL, NVIDIA_MODELS, aiKey('nvidia'), 'nvidia', prompt, attempts)],
   ];
+  const chain = opts.force ? all.filter(([n]) => n === opts.force) : all;
   for (const [name, fn] of chain) {
     if (!aiKey(name)) continue;
     const res = await fn();

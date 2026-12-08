@@ -21,7 +21,8 @@ exports.handler = async (event) => {
   }
 
   const t0 = Date.now();
-  const result = await L.generateReport(maskedId, score, flags, ctx);
+  const force = ['groq', 'gemini', 'nvidia'].includes(body.force_provider) ? body.force_provider : null;
+  const result = await L.generateReport(maskedId, score, flags, ctx, { force });
   return L.json(200, {
     ok: true, masked_id: maskedId, risk_score: score, flags,
     provider: result.provider, model: result.model,
