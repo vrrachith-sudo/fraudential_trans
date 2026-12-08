@@ -727,20 +727,32 @@ async function tryGemini(models, apiKey, prompt, attempts) {
   return null;
 }
 
+// Accepted env var names per provider (canonical + Netlify UI variants)
+const AI_KEY_NAMES = {
+  nvidia: ['NVIDIA_API_KEY', 'nvidia_api', 'NVIDIEA_API', 'nvidiea_api'],
+  groq: ['GROQ_API_KEY', 'groq_api'],
+  gemini: ['GEMINI_API_KEY', 'gemini_api'],
+};
+function aiKey(provider) {
+  for (const n of AI_KEY_NAMES[provider]) {
+    const v = envKey(n);
+    if (v) return v;
+  }
+  return '';
+}
+
 async function generateReport(maskedId, score, flags, ctx = {}) {
   const prompt = buildPrompt(maskedId, score, flags, ctx);
   const attempts = [];
   const keys_present = {};
-  for (const [name, keyVar] of [['nvidia', 'NVIDIA_API_KEY'], ['groq', 'GROQ_API_KEY'], ['gemini', 'GEMINI_API_KEY']]) {
-    keys_present[name] = !!envKey(keyVar);
-  }
+  for (const name of ['nvidia', 'groq', 'gemini']) keys_present[name] = !!aiKey(name);
   const chain = [
-    ['nvidia', 'NVIDIA_API_KEY', () => tryOpenAICompat(NVIDIA_URL, NVIDIA_MODELS, envKey('NVIDIA_API_KEY'), 'nvidia', prompt, attempts)],
-    ['groq', 'GROQ_API_KEY', () => tryOpenAICompat(GROQ_URL, GROQ_MODELS, envKey('GROQ_API_KEY'), 'groq', prompt, attempts)],
-    ['gemini', 'GEMINI_API_KEY', () => tryGemini(GEMINI_MODELS, envKey('GEMINI_API_KEY'), prompt, attempts)],
+    ['nvidia', () => tryOpenAICompat(NVIDIA_URL, NVIDIA_MODELS, aiKey('nvidia'), 'nvidia', prompt, attempts)],
+    ['groq', () => tryOpenAICompat(GROQ_URL, GROQ_MODELS, aiKey('groq'), 'groq', prompt, attempts)],
+    ['gemini', () => tryGemini(GEMINI_MODELS, aiKey('gemini'), prompt, attempts)],
   ];
-  for (const [name, keyVar, fn] of chain) {
-    if (!envKey(keyVar)) continue;
+  for (const [name, fn] of chain) {
+    if (!aiKey(name)) continue;
     const res = await fn();
     if (res) { res.attempts = attempts; res.keys_present = keys_present; return res; }
     console.warn(`[cascade] ${name} exhausted — failing over`);
