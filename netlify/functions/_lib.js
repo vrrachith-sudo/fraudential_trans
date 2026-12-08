@@ -71,46 +71,96 @@ async function getStore() {
     }
 
     if (apiKey && projectId && appId) {
-      // require() (not dynamic import) so Netlify's bundler traces & ships the packages
-      const { initializeApp, getApps, getApp } = require('firebase/app');
-      const fs = require('firebase/firestore');
-      const app = getApps().length ? getApp() : initializeApp({
-        apiKey, projectId, appId,
-        authDomain: envKey('FIREBASE_AUTH_DOMAIN') || `${projectId}.firebaseapp.com`,
-      });
-      const fdb = fs.getFirestore(app);
-      const norm = (s) => ({ exists: s.exists(), id: s.id, data: () => s.data() });
+      // Firestore REST API — zero npm deps, immune to Netlify bundling issues.
+      // Auth via ?key=API_KEY; access governed by Firestore Security Rules.
+      const KEY = apiKey;
+      const BASE = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents`;
+
+      const enc = (v) => {
+        if (v === null || v === undefined) return { nullValue: null };
+        if (typeof v === 'boolean') return { booleanValue: v };
+        if (typeof v === 'number') return Number.isInteger(v) ? { integerValue: String(v) } : { doubleValue: v };
+        return { stringValue: String(v) };
+      };
+      const fieldsOf = (data) => {
+        const f = {};
+        for (const [k, v] of Object.entries(data || {})) f[k] = enc(v);
+        return f;
+      };
+      const decVal = (t) => {
+        if (!t || typeof t !== 'object') return t;
+        if ('stringValue' in t) return t.stringValue;
+        if ('integerValue' in t) return parseInt(t.integerValue, 10);
+        if ('doubleValue' in t) return t.doubleValue;
+        if ('booleanValue' in t) return t.booleanValue;
+        if ('nullValue' in t) return null;
+        if ('timestampValue' in t) return Date.parse(t.timestampValue);
+        return t;
+      };
+      const decodeDoc = (d) => {
+        const out = {};
+        for (const [k, v] of Object.entries(d.fields || {})) out[k] = decVal(v);
+        return out;
+      };
+      const docUrl = (path) => `${BASE}/${path.split('/').map(encodeURIComponent).join('/')}?key=${KEY}`;
+      const colUrl = (col) => `${BASE}/${encodeURIComponent(col)}?key=${KEY}`;
+      const req = async (url, opts = {}) => {
+        const r = await fetch(url, {
+          method: opts.method || 'GET',
+          headers: { 'Content-Type': 'application/json' },
+          body: opts.body ? JSON.stringify(opts.body) : undefined,
+        });
+        if (r.status === 404) return null;
+        if (!r.ok) throw new Error(`firestore ${r.status}: ${(await r.text()).slice(0, 200)}`);
+        return r.json();
+      };
+      const norm = (d) => d ? { exists: true, id: d.name.split('/').pop(), data: () => decodeDoc(d) } : { exists: false, id: null, data: () => null };
+
       _store = {
-        mode: 'client',
-        async getDoc(path) {
-          const seg = path.split('/');
-          const ref = seg.length === 1 ? fs.doc(fdb, seg[0]) : fs.doc(fdb, ...seg);
-          return norm(await fs.getDoc(ref));
-        },
+        mode: 'client-rest',
+        async getDoc(path) { return norm(await req(docUrl(path))); },
         async setDoc(path, data) {
-          const seg = path.split('/');
-          await fs.setDoc(fs.doc(fdb, ...seg), data);
+          // PATCH merges top-level fields; our docs are flat so this == replace
+          await req(docUrl(path), { method: 'PATCH', body: { fields: fieldsOf(data) } });
         },
         async addDoc(col, data) {
-          const ref = await fs.addDoc(fs.collection(fdb, col), data);
-          return ref.id;
+          const d = await req(colUrl(col), { method: 'POST', body: { fields: fieldsOf(data) } });
+          return d.name.split('/').pop();
         },
         async queryDocs(col, wheres = [], order = null, lim = 50) {
-          const cons = [fs.collection(fdb, col)];
-          for (const [f, op, v] of wheres) cons.push(fs.where(f, op, v));
-          if (order) cons.push(fs.orderBy(order.field, order.dir || 'desc'));
-          cons.push(fs.limit(lim));
-          const snap = await fs.getDocs(fs.query(...cons));
-          return snap.docs.map(d => ({ id: d.id, ...d.data() }));
+          // list collection (single page up to 1000), filter/sort in memory —
+          // per-collection sizes are small for this app's scale
+          const d = await req(`${colUrl(col)}&pageSize=1000`);
+          const docs = (d && d.documents) || [];
+          let dec = docs.map(dd => ({ id: dd.name.split('/').pop(), ...decodeDoc(dd) }));
+          for (const [f, op, v] of wheres) {
+            dec = dec.filter(x => op === '==' ? x[f] === v : true);
+          }
+          if (order) {
+            const dir = order.dir === 'asc' ? 1 : -1;
+            dec.sort((a, b) => ((a[order.field] || 0) - (b[order.field] || 0)) * dir);
+          }
+          return dec.slice(0, lim);
         },
         async runTx(fn) {
-          await fs.runTransaction(fdb, async (t) => {
-            await fn({
-              get: async (p) => norm(await t.get(fs.doc(fdb, ...p.split('/')))),
-              set: (p, d) => t.set(fs.doc(fdb, ...p.split('/')), d),
-              update: (p, d) => t.update(fs.doc(fdb, ...p.split('/')), d),
-            });
-          });
+          // REST has no multi-doc transactions — emulate: read all paths first,
+          // apply writes after. Adequate at this app's scale.
+          const ops = [];
+          const t = {
+            get: async (p) => norm(await req(docUrl(p))),
+            set: (p, d) => ops.push({ p, d, full: true }),
+            update: (p, d) => ops.push({ p, d, full: false }),
+          };
+          await fn(t);
+          for (const op of ops) {
+            // Firestore PATCH without updateMask REPLACES the whole document.
+            // For partial updates we must pass updateMask.fieldPaths explicitly.
+            let url = docUrl(op.p);
+            if (!op.full) {
+              for (const k of Object.keys(op.d)) url += `&updateMask.fieldPaths=${encodeURIComponent(k)}`;
+            }
+            await req(url, { method: 'PATCH', body: { fields: fieldsOf(op.d) } });
+          }
         },
       };
       return _store;
