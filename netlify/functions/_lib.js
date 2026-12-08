@@ -70,8 +70,9 @@ async function getStore() {
     }
 
     if (apiKey && projectId && appId) {
-      const { initializeApp, getApps, getApp } = await import('firebase/app');
-      const fs = await import('firebase/firestore');
+      // require() (not dynamic import) so Netlify's bundler traces & ships the packages
+      const { initializeApp, getApps, getApp } = require('firebase/app');
+      const fs = require('firebase/firestore');
       const app = getApps().length ? getApp() : initializeApp({
         apiKey, projectId, appId,
         authDomain: envKey('FIREBASE_AUTH_DOMAIN') || `${projectId}.firebaseapp.com`,
