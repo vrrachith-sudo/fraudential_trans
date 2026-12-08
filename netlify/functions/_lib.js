@@ -14,6 +14,7 @@ const crypto = require('crypto');
 // ── Store abstraction ──
 let _store = null;
 let _storeTried = false;
+let _storeError = null;
 const _mem = { accounts: new Map(), txns: new Map(), pool: new Map() }; // gmailHash -> account, maskedId -> txn, uid -> {gmail,claimed_at}
 const POOL_SIZE = 50;
 const INITIAL_BALANCE = 10000;
@@ -115,10 +116,19 @@ async function getStore() {
       return _store;
     }
   } catch (e) {
+    _storeError = `${e.name}: ${e.message}`;
     console.error('[firebase] init failed:', e.message);
     _store = null;
   }
   return null;
+}
+
+function storeDebug() {
+  return {
+    hasStore: !!_store, tried: _storeTried, error: _storeError,
+    saJson: !!envKey('FIREBASE_SERVICE_ACCOUNT_JSON'),
+    webConfig: !!(envKey('FIREBASE_API_KEY') && envKey('FIREBASE_PROJECT_ID') && envKey('FIREBASE_APP_ID')),
+  };
 }
 
 function sha256(s) {
@@ -750,5 +760,5 @@ module.exports = {
   getTxnByMasked, overrideTxn, evaluate, RULES: RULE_DEFS, THRESHOLD,
   blockedCount, txnsSince, receiverStats, pseudoReceiverAgeDays,
   txnCount, seedHistory, accountTxns, adminAccounts, historyTransactions, transactionsByReceiver,
-  generateReport, json, accountPayload,
+  generateReport, json, accountPayload, storeDebug,
 };
