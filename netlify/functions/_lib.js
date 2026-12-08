@@ -679,7 +679,7 @@ function fallbackReport(maskedId, score, flags, reason = '') {
     `Escalate to the financial crime compliance team for SAR filing within 24 hours.`;
 }
 
-async function tryOpenAICompat(url, models, apiKey, provider, prompt) {
+async function tryOpenAICompat(url, models, apiKey, provider, prompt, attempts) {
   for (const model of models) {
     try {
       const r = await fetch(url, {
@@ -690,18 +690,20 @@ async function tryOpenAICompat(url, models, apiKey, provider, prompt) {
           messages: [{ role: 'user', content: prompt }],
         }),
       });
-      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      if (!r.ok) throw new Error(`HTTP ${r.status}: ${(await r.text()).slice(0, 140)}`);
       const j = await r.json();
       const text = j.choices?.[0]?.message?.content || '';
       if (text.trim()) return { provider, model, report: text };
+      attempts?.push({ provider, model, error: 'empty_completion' });
     } catch (e) {
       console.warn(`[${provider}] ${model} failed:`, e.message);
+      attempts?.push({ provider, model, error: e.message });
     }
   }
   return null;
 }
 
-async function tryGemini(models, apiKey, prompt) {
+async function tryGemini(models, apiKey, prompt, attempts) {
   for (const model of models) {
     try {
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
@@ -712,12 +714,14 @@ async function tryGemini(models, apiKey, prompt) {
           generationConfig: { temperature: 0.2 },
         }),
       });
-      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      if (!r.ok) throw new Error(`HTTP ${r.status}: ${(await r.text()).slice(0, 140)}`);
       const j = await r.json();
       const text = (j.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join('');
       if (text.trim()) return { provider: 'gemini', model, report: text };
+      attempts?.push({ provider: 'gemini', model, error: 'empty_completion' });
     } catch (e) {
       console.warn(`[gemini] ${model} failed:`, e.message);
+      attempts?.push({ provider: 'gemini', model, error: e.message });
     }
   }
   return null;
@@ -725,18 +729,27 @@ async function tryGemini(models, apiKey, prompt) {
 
 async function generateReport(maskedId, score, flags, ctx = {}) {
   const prompt = buildPrompt(maskedId, score, flags, ctx);
+  const attempts = [];
+  const keys_present = {};
+  for (const [name, keyVar] of [['nvidia', 'NVIDIA_API_KEY'], ['groq', 'GROQ_API_KEY'], ['gemini', 'GEMINI_API_KEY']]) {
+    keys_present[name] = !!envKey(keyVar);
+  }
   const chain = [
-    ['nvidia', 'NVIDIA_API_KEY', () => tryOpenAICompat(NVIDIA_URL, NVIDIA_MODELS, envKey('NVIDIA_API_KEY'), 'nvidia', prompt)],
-    ['groq', 'GROQ_API_KEY', () => tryOpenAICompat(GROQ_URL, GROQ_MODELS, envKey('GROQ_API_KEY'), 'groq', prompt)],
-    ['gemini', 'GEMINI_API_KEY', () => tryGemini(GEMINI_MODELS, envKey('GEMINI_API_KEY'), prompt)],
+    ['nvidia', 'NVIDIA_API_KEY', () => tryOpenAICompat(NVIDIA_URL, NVIDIA_MODELS, envKey('NVIDIA_API_KEY'), 'nvidia', prompt, attempts)],
+    ['groq', 'GROQ_API_KEY', () => tryOpenAICompat(GROQ_URL, GROQ_MODELS, envKey('GROQ_API_KEY'), 'groq', prompt, attempts)],
+    ['gemini', 'GEMINI_API_KEY', () => tryGemini(GEMINI_MODELS, envKey('GEMINI_API_KEY'), prompt, attempts)],
   ];
   for (const [name, keyVar, fn] of chain) {
     if (!envKey(keyVar)) continue;
     const res = await fn();
-    if (res) return res;
+    if (res) { res.attempts = attempts; res.keys_present = keys_present; return res; }
     console.warn(`[cascade] ${name} exhausted — failing over`);
   }
-  return { provider: 'offline', model: null, report: fallbackReport(maskedId, score, flags, 'all AI providers unreachable') };
+  return {
+    provider: 'offline', model: null,
+    report: fallbackReport(maskedId, score, flags, 'all AI providers unreachable'),
+    attempts, keys_present,
+  };
 }
 
 // ── HTTP helpers ──

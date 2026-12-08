@@ -26,5 +26,6 @@ exports.handler = async (event) => {
     ok: true, masked_id: maskedId, risk_score: score, flags,
     provider: result.provider, model: result.model,
     report: result.report, gen_time_ms: Date.now() - t0,
+    attempts: result.attempts || [], keys_present: result.keys_present || {},
   });
 };
